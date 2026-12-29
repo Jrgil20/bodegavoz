@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loadConfig } from "../src/config.ts";
-import { buildTwiml, isValidTwilioSignature, twilioSignature } from "../src/twiml.ts";
+import { buildBusyTwiml, buildHandoffTwiml, buildTwiml, isValidTwilioSignature, twilioSignature } from "../src/twiml.ts";
 
 const voice = loadConfig({}).voice;
 
@@ -11,6 +11,38 @@ test("genera ConversationRelay con los atributos configurados", () => {
   for (const attribute of ['language="es-MX"', 'ttsProvider="Amazon"', 'voice="Mia-Neural"', 'transcriptionProvider="Deepgram"']) {
     assert.ok(xml.includes(attribute), attribute);
   }
+});
+
+test("incluye el atributo action en Connect cuando se indica actionUrl", () => {
+  const xml = buildTwiml("wss://demo.example/ws", voice, { actionUrl: "https://demo.example/twiml/handoff?a=1&b=2" });
+  assert.match(
+    xml,
+    /^<\?xml version="1\.0" encoding="UTF-8"\?><Response><Connect action="https:\/\/demo\.example\/twiml\/handoff\?a=1&amp;b=2"><ConversationRelay /,
+  );
+});
+
+test("buildHandoffTwiml marca el número de la tienda solo cuando HandoffData viene de transfer_to_human", () => {
+  const handoffData = JSON.stringify({ callSid: "CA1", sessionId: "VX1", reason: "El cliente pidió hablar con una persona." });
+  assert.equal(
+    buildHandoffTwiml("+584141234567", handoffData),
+    '<?xml version="1.0" encoding="UTF-8"?><Response><Dial>+584141234567</Dial></Response>',
+  );
+  const hangup = '<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>';
+  assert.equal(buildHandoffTwiml(undefined, handoffData), hangup);
+  assert.equal(buildHandoffTwiml("+584141234567", undefined), hangup);
+  assert.equal(buildHandoffTwiml("+584141234567", ""), hangup);
+  assert.equal(buildHandoffTwiml("+584141234567", "{}"), hangup);
+  assert.equal(buildHandoffTwiml("+584141234567", JSON.stringify({ reason: "   " })), hangup);
+  assert.equal(buildHandoffTwiml("+584141234567", "no-es-json"), hangup);
+});
+
+test("buildBusyTwiml responde con mensaje cortés y cuelga sin abrir ConversationRelay", () => {
+  const spanish = buildBusyTwiml({ language: "es-MX" });
+  assert.match(spanish, /<Say language="es-MX" voice="Polly\.Mia-Neural">.*ocupada.*<\/Say><Hangup\/>/);
+  assert.doesNotMatch(spanish, /ConversationRelay/);
+
+  const english = buildBusyTwiml({ language: "en-US" });
+  assert.match(english, /<Say language="en-US" voice="Polly\.Joanna-Neural">.*busy.*<\/Say><Hangup\/>/);
 });
 
 test("escapa los caracteres especiales de XML", () => {

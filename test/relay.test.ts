@@ -202,3 +202,28 @@ test("el idioma inicial sale de VOICE_LANGUAGE", async (t) => {
   const call = await CallClient.connect(server.port);
   assert.equal(await call.say("Hi"), "One moment, I'm transferring you.");
 });
+
+test("MAX_TURNS_PER_CALL corta la llamada con cortesía y sin disparar handoff humano", async (t) => {
+  const server = await startTestServer(t, { MAX_TURNS_PER_CALL: "2" });
+  const call = await CallClient.connect(server.port);
+  await call.say("Hola");
+  await call.say("English, please");
+
+  // 3rd prompt exceeds MAX_TURNS_PER_CALL=2 and closes in the active language (en-US).
+  const closing = await call.say("Do you have arroz?");
+  await call.sync();
+  assert.match(closing, /reached the limit/);
+  const end = call.received.at(-1);
+  assert.deepEqual(end, { type: "end", handoffData: "" });
+  assert.ok(server.logs.some(({ event, reason }) => event === "call_limit_reached" && reason === "max_turns"));
+});
+
+test("MAX_CALL_DURATION_SECONDS cierra la llamada al vencer el tiempo con handoffData vacío", async (t) => {
+  const server = await startTestServer(t, { MAX_CALL_DURATION_SECONDS: "1" });
+  const call = await CallClient.connect(server.port);
+  const closing = await call.reply();
+  await call.sync();
+  assert.match(closing, /límite de esta llamada/);
+  assert.deepEqual(call.received.at(-1), { type: "end", handoffData: "" });
+  assert.ok(server.logs.some(({ event, reason }) => event === "call_limit_reached" && reason === "max_duration"));
+});

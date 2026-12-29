@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { AFFINITY } from "./affinity.ts";
 import type { Catalog, Product } from "./catalog.ts";
@@ -41,10 +42,19 @@ const schemas = {
   }),
   get_affinity_suggestions: z.object({}),
   repeat_last_order: z.object({}),
-  confirm_order: z.object({
+  prepare_order: z.object({
     customer_name: requiredText("Falta el nombre del cliente; pídeselo.", 80),
     delivery_address: requiredText("Falta la dirección de entrega; pídesela.", 200),
     notes: z.string().trim().max(200).optional().describe("Indicaciones para la entrega"),
+  }),
+  confirm_order: z.object({
+    confirmation_token: requiredText(
+      "Falta confirmation_token; llama primero a prepare_order, lee el resumen y espera la confirmación del cliente.",
+      64,
+    ).describe("Token devuelto por prepare_order para el resumen que el cliente confirmó"),
+    customer_confirmed: z
+      .literal(true, { error: "El cliente debe confirmar el resumen explícitamente (customer_confirmed: true)." })
+      .describe("Debe ser true solo después de que el cliente acepte el resumen explícitamente"),
   }),
   get_order_status: z.object({
     order_id: z.string().optional().describe("Número de pedido, por ejemplo BV-1001"),
@@ -70,8 +80,10 @@ const descriptions: Record<ToolName, string> = {
   update_cart_item: "Cambia la cantidad de un producto del carrito; con 0 lo elimina.",
   get_affinity_suggestions: "Sugiere complementos disponibles según lo que hay en el carrito.",
   repeat_last_order: "Carga en el carrito el último pedido del cliente que llama, con precios y existencias actuales.",
+  prepare_order:
+    "Valida existencias, pedido mínimo y datos de entrega, y devuelve el resumen y un confirmation_token. Úsala antes de confirm_order, lee el resumen al cliente y espera su confirmación en el siguiente turno.",
   confirm_order:
-    "Crea el pedido definitivo. Úsala solo después de repetir productos, total, nombre y dirección, y de que el cliente acepte de forma explícita.",
+    "Crea el pedido definitivo usando el confirmation_token de prepare_order. Solo funciona en un turno posterior a prepare_order, después de que el cliente acepte el resumen de forma explícita.",
   get_order_status: "Consulta estado, total y fecha de un pedido por número o por teléfono.",
   transfer_to_human:
     "Transfiere la llamada a una persona y termina tu participación. Úsala cuando el cliente pida hablar con una persona.",
@@ -87,6 +99,15 @@ export type ToolResult = { ok: true; [key: string]: unknown } | { ok: false; err
 
 /** A business rule failure whose message goes back to the model. */
 class ToolError extends Error {}
+
+interface PendingConfirmation {
+  token: string;
+  turn: number;
+  cartVersion: number;
+  customerName: string;
+  deliveryAddress: string;
+  notes?: string;
+}
 
 export interface OrderToolsOptions {
   catalog: Catalog;
@@ -106,6 +127,9 @@ export class OrderTools {
   readonly #options: OrderToolsOptions;
   readonly #cart = new Map<string, number>();
   #confirmed: Order | undefined;
+  #pending: PendingConfirmation | undefined;
+  #turn = 0;
+  #cartVersion = 0;
   #language: Language;
 
   constructor(options: OrderToolsOptions) {
@@ -116,6 +140,11 @@ export class OrderTools {
   /** Language the caller is being served in. */
   get language(): Language {
     return this.#language;
+  }
+
+  /** Marks the start of a new caller utterance so confirm_order can enforce a cross-turn confirmation. */
+  advanceTurn(): void {
+    this.#turn += 1;
   }
 
   /** Runs a tool requested by the model. Every failure is returned, never thrown. */
@@ -147,6 +176,8 @@ export class OrderTools {
         return this.#suggest();
       case "repeat_last_order":
         return this.#repeatLastOrder();
+      case "prepare_order":
+        return this.#prepare(schemas[name].parse(args));
       case "confirm_order":
         return this.#confirm(schemas[name].parse(args));
       case "get_order_status":
@@ -158,6 +189,11 @@ export class OrderTools {
     }
   }
 
+  #markCartChanged(): void {
+    this.#cartVersion += 1;
+    this.#pending = undefined;
+  }
+
   #search({ query, limit }: Args<"search_products">) {
     const products = this.#options.catalog.search(query, limit);
     if (products.length === 0) throw new ToolError(`No encontré "${query}" en el catálogo.`);
@@ -167,6 +203,7 @@ export class OrderTools {
   #add({ product_id, name, quantity }: Args<"add_to_cart">) {
     const product = this.#findProduct(product_id, name);
     this.#setQuantity(product, (this.#cart.get(product.id) ?? 0) + quantity);
+    this.#markCartChanged();
     return { added: { productId: product.id, name: product.name, quantity }, ...this.#cartView() };
   }
 
@@ -175,6 +212,7 @@ export class OrderTools {
     if (!product || !this.#cart.has(product_id)) throw new ToolError("Ese producto no está en el carrito.");
     if (quantity === 0) this.#cart.delete(product_id);
     else this.#setQuantity(product, quantity);
+    this.#markCartChanged();
     return this.#cartView();
   }
 
@@ -199,10 +237,62 @@ export class OrderTools {
       if (catalog.get(productId) && quantity <= available) this.#cart.set(productId, quantity);
       else unavailable.push({ name, requested: quantity, available });
     }
+    this.#markCartChanged();
     return { repeatedOrderId: last.id, unavailable, ...this.#cartView() };
   }
 
-  async #confirm({ customer_name, delivery_address, notes }: Args<"confirm_order">) {
+  #prepare({ customer_name, delivery_address, notes }: Args<"prepare_order">) {
+    const { catalog, store, phone, minOrderUsd = 0 } = this.#options;
+    if (this.#cart.size === 0) {
+      throw new ToolError(
+        this.#confirmed
+          ? `El pedido ${this.#confirmed.id} ya fue creado y el carrito está vacío. No lo confirmes otra vez.`
+          : "El carrito está vacío; agrega productos antes de confirmar.",
+      );
+    }
+    if (!phone) {
+      throw new ToolError("La llamada no muestra un número de teléfono. Pide al cliente que llame con su número visible.");
+    }
+    for (const [productId, quantity] of this.#cart) {
+      const product = catalog.get(productId);
+      const available = store.availableStock(productId);
+      if (!product || quantity > available) {
+        const label = product?.name ?? productId;
+        throw new ToolError(
+          available === 0
+            ? `${label} está agotado.`
+            : `No hay suficiente ${label}: pediste ${quantity} y solo quedan ${available}.`,
+        );
+      }
+    }
+    const cart = this.#cartView();
+    const missing = missingForMinimum(cart.totalUsd, minOrderUsd);
+    if (missing > 0) {
+      throw new ToolError(`El pedido mínimo es de ${minOrderUsd.toFixed(2)} USD; faltan ${missing.toFixed(2)} USD.`);
+    }
+
+    const customerName = customer_name.replace(/\s+/g, " ");
+    const deliveryAddress = delivery_address.replace(/\s+/g, " ");
+    const token = randomBytes(4).toString("hex");
+    this.#pending = {
+      token,
+      turn: this.#turn,
+      cartVersion: this.#cartVersion,
+      customerName,
+      deliveryAddress,
+      ...(notes ? { notes } : {}),
+    };
+    return {
+      confirmationToken: token,
+      customerName,
+      deliveryAddress,
+      ...(notes ? { notes } : {}),
+      ...cart,
+      message: "Lee este resumen al cliente y espera su confirmación explícita en el siguiente turno antes de llamar a confirm_order.",
+    };
+  }
+
+  async #confirm({ confirmation_token }: Args<"confirm_order">) {
     const { store, phone, sendSms, minOrderUsd = 0, onOrderCreated } = this.#options;
     if (this.#cart.size === 0) {
       throw new ToolError(
@@ -214,6 +304,28 @@ export class OrderTools {
     if (!phone) {
       throw new ToolError("La llamada no muestra un número de teléfono. Pide al cliente que llame con su número visible.");
     }
+    const pending = this.#pending;
+    if (!pending) {
+      throw new ToolError(
+        "Primero llama a prepare_order con el nombre y la dirección, lee el resumen al cliente y espera su confirmación en el siguiente turno.",
+      );
+    }
+    if (pending.cartVersion !== this.#cartVersion) {
+      this.#pending = undefined;
+      throw new ToolError(
+        "El carrito cambió después del resumen. Llama de nuevo a prepare_order, lee el nuevo resumen y pide confirmación.",
+      );
+    }
+    if (pending.token !== confirmation_token) {
+      throw new ToolError(
+        "El confirmation_token no coincide con el último resumen preparado. Usa el token de prepare_order o prepara un resumen nuevo.",
+      );
+    }
+    if (this.#turn <= pending.turn) {
+      throw new ToolError(
+        "Todavía no has recibido la confirmación del cliente. Lee el resumen del pedido en voz alta y espera su respuesta en el siguiente turno antes de llamar a confirm_order.",
+      );
+    }
     const missing = missingForMinimum(this.#cartView().totalUsd, minOrderUsd);
     if (missing > 0) {
       throw new ToolError(`El pedido mínimo es de ${minOrderUsd.toFixed(2)} USD; faltan ${missing.toFixed(2)} USD.`);
@@ -221,13 +333,14 @@ export class OrderTools {
 
     const order = store.createOrder({
       customerPhone: phone,
-      customerName: customer_name.replace(/\s+/g, " "),
-      deliveryAddress: delivery_address.replace(/\s+/g, " "),
-      notes,
+      customerName: pending.customerName,
+      deliveryAddress: pending.deliveryAddress,
+      notes: pending.notes,
       items: [...this.#cart].map(([productId, quantity]) => ({ productId, quantity })),
     });
     // Cleared before awaiting the SMS so an overlapping confirmation cannot duplicate the order.
     this.#cart.clear();
+    this.#pending = undefined;
     this.#confirmed = order;
 
     const sms = await sendSms(phone, order);

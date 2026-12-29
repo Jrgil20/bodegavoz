@@ -52,7 +52,7 @@ Twilio handles the audio. The app receives text, streams tokens back as the mode
 | Hands off when the caller asks for a person | RF-017 | Could |
 | Switches between Spanish and English during the call | RF-018 | Could |
 
-All of these are implemented. RF-016 is off by default, and RF-017 ends the AI session but [does not dial a person yet](#handoff-and-language).
+All of these are implemented. RF-016 is off by default, and RF-017 transfers calls to `HANDOFF_PHONE_NUMBER` via `<Connect action="/twiml/handoff">` and `<Dial>` when configured (or ends cleanly when unset).
 
 ## Screenshots
 
@@ -69,7 +69,7 @@ The model controls both through tools, and the relay turns them into Conversatio
 | `transfer_to_human({ reason? })` | "Quiero hablar con una persona" | `{"type":"end","handoffData":"{\"callSid\":…,\"sessionId\":…,\"reason\":…}"}` |
 | `set_language({ language })` | "Can we speak English?", "en español" | `{"type":"language","ttsLanguage":"en-US","transcriptionLanguage":"en-US"}` |
 
-- **Handoff:** the agent says one short line, sends `end` and goes silent. Twilio passes `handoffData` to the `action` URL of `<Connect>`. BodegaVoz does not set one yet, so the call ends instead of ringing a person.
+- **Handoff:** the agent says one short line, sends `end` with `handoffData` and goes silent. When `HANDOFF_PHONE_NUMBER` is set, `/twiml` adds `action` on `<Connect>` pointing to `POST /twiml/handoff`, which verifies the Twilio signature and returns `<Dial>` to the shop's number only when `HandoffData` came from `transfer_to_human` (otherwise `<Hangup/>`).
 - **Language:** `es-MX` and `en-US`, for both voice and speech recognition. The choice lasts for the rest of the call. The welcome greeting and the SMS stay in Spanish, and so do product names in the catalog.
 
 Both also work offline with `LLM_PROVIDER=mock`.
@@ -110,10 +110,17 @@ Copy [`.env.example`](.env.example) to `.env`. Everything is optional for local 
 | `LLM_MODEL` | `gemini-3.5-flash-lite` | Model name |
 | `CATALOG_FILE` | `./data/catalog.json` | Product catalog |
 | `STATE_FILE` | `./data/state.json` | Customers, orders and reserved stock |
-| `TWILIO_ACCOUNT_SID` | none | Needed for real SMS |
-| `TWILIO_AUTH_TOKEN` | none | Needed for real SMS; also turns on signature validation |
+| `TWILIO_ACCOUNT_SID` | none | Account SID (`AC…`, never an API Key `SK…`). Needed for real SMS |
+| `TWILIO_AUTH_TOKEN` | none | Main Auth Token; needed for real SMS and turns on signature validation |
 | `TWILIO_FROM_NUMBER` | none | Number that sends the SMS |
+| `HANDOFF_PHONE_NUMBER` | none | Shop number in E.164 format dialed by `POST /twiml/handoff` on human transfer |
 | `MIN_ORDER_USD` | off | Minimum order in USD |
+| `MAX_CONCURRENT_CALLS` | `3` | Max simultaneous calls (`0` disables) |
+| `MAX_CALLS_PER_HOUR`, `MAX_CALLS_PER_DAY` | `20`, `60` | Rolling hourly and 24-hour call caps (`0` disables) |
+| `MAX_CALLS_PER_CALLER_PER_HOUR` | `10` | Rolling hourly cap per caller phone (`0` disables) |
+| `MAX_CALL_DURATION_SECONDS`, `MAX_TURNS_PER_CALL` | `300`, `30` | Per-call duration and spoken-turn caps (`0` disables) |
+| `MAX_SMS_PER_DAY` | `30` | Rolling 24-hour cap for real SMS (`0` disables) |
+| `API_RATE_LIMIT_PER_MINUTE` | `120` | Rolling per-IP request limit on `/api/*` (`0` disables) |
 
 ## Gemini setup (free tier)
 
@@ -147,6 +154,7 @@ As of December 2026 the free tier allows about 15 requests per minute and 500 pe
    PUBLIC_WSS_URL=wss://<host>/ws
    PUBLIC_BASE_URL=https://<host>
    DEMO_PHONE_NUMBER=<your Twilio number>
+   TWILIO_ACCOUNT_SID=AC<your account SID>
    TWILIO_AUTH_TOKEN=<your auth token>
    ```
 
@@ -154,14 +162,14 @@ As of December 2026 the free tier allows about 15 requests per minute and 500 pe
 7. **Point the number at the app.** In the number's voice configuration, set *A call comes in* to **Webhook**, `https://<host>/twiml`, **HTTP POST**.
 8. **Call the number**, then watch the order appear at `https://<host>/`.
 
-For real SMS, also set `TWILIO_ACCOUNT_SID` and `TWILIO_FROM_NUMBER`, and enable the destination country in Twilio's messaging geographic permissions.
+For real SMS, also set `TWILIO_FROM_NUMBER` and enable the destination country in Twilio's messaging geographic permissions. Always use the Account SID (`AC…`) and main Auth Token — never an API Key (`SK…`), which breaks webhook signature validation and SMS (rejected on startup). For real human transfers, set `HANDOFF_PHONE_NUMBER` in E.164 format.
 
-**Signature validation.** With `TWILIO_AUTH_TOKEN` set, unsigned or wrongly signed requests get a 403 on `/twiml` and a 401 on `/ws`. The URLs in `.env` must match the ones Twilio uses exactly. Without the token both endpoints accept anyone, so always set it on a public server.
+**Signature validation.** With `TWILIO_AUTH_TOKEN` set, unsigned or wrongly signed requests get a 403 on `/twiml` and `/twiml/handoff` and a 401 on `/ws`. The URLs in `.env` must match the ones Twilio uses exactly. Without the token those endpoints accept anyone, so always set it on a public server.
 
 | Symptom | Likely cause |
 |---|---|
 | 500 on `/twiml` | `PUBLIC_WSS_URL` is missing or does not start with `wss://` |
-| 403 on `/twiml` | `PUBLIC_BASE_URL` differs from the webhook host, or the token is wrong |
+| 403 on `/twiml` or `/twiml/handoff` | `PUBLIC_BASE_URL` differs from the webhook host, or the token is wrong |
 | Call connects, then drops | `PUBLIC_WSS_URL` is wrong, lacks `/ws`, or the addendum is not accepted |
 
 ## Public demo deployment
@@ -197,11 +205,12 @@ src/
   server.ts         HTTP routes, WebSocket server, startup
   relay.ts          Conversation Relay protocol, one session per call
   agent.ts          LLM loop, streaming and interruptions
-  tools.ts          Tools the model can call, and the cart
+  tools.ts          Tools the model can call, cart and two-step order confirmation
+  limits.ts         Rate limiting and call/SMS usage caps
   store.ts          Customers, orders and stock, written atomically
   catalog.ts        Product search
   llm.ts            OpenAI-compatible adapter; mock-llm.ts is the offline model
-  twiml.ts, sms.ts  Twilio integration
+  twiml.ts, sms.ts  Twilio integration (Conversation Relay, handoff <Dial>, SMS)
 public/             Demo page, no build step
 scripts/            Call simulator
 test/               Offline tests (node:test)
@@ -211,13 +220,14 @@ docs/               Deployment guide, screenshots, and inception documents in Sp
 
 ## Limitations and roadmap
 
-- Not yet tested with a real call or a real Gemini key; latency is not measured, and neither the handoff nor the language switch has been heard on a phone.
-- Spoken confirmation before saving an order is required by the prompt, not enforced in code.
+- Verified locally with a real Gemini key (`LLM_PROVIDER=gemini`, `gemini-3.5-flash-lite`, `npm run demo:call -- --repeat`), but not yet tested on a real Twilio phone call; live voice latency, `<Dial>` handoff audio and mid-call language switching have not yet been heard on a phone.
+- Order confirmation is enforced in code through a two-step cross-turn gate (`prepare_order` generates a confirmation token bound to the cart version and turn; `confirm_order` only accepts it in a later turn with `customer_confirmed: true` and an unchanged cart).
+- Rate limits and usage caps live in memory for a single process; restarting resets rolling counters.
 - One shop and one server process. Prices are demo data, and orders stay as "Por confirmar" because there is no back office yet.
 
 Next:
 
-- **Complete the handoff:** add a `<Connect>` action that dials the shop.
+- **Live phone verification:** run real Twilio calls (latency, real SMS, `<Dial>` handoff and language switch) once the account is upgraded.
 - **Minimum order:** tune it with real orders.
 
 ## Documentation

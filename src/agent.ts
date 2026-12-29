@@ -88,6 +88,7 @@ export class AgentSession {
   ): Promise<TurnOutcome> {
     // The previous turn may still be saving an order; its results must enter the history first.
     await previous;
+    this.#options.tools.advanceTurn();
     this.#history.push({ role: "user", content: userText });
     turn.start = this.#history.length;
 

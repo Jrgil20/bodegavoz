@@ -37,12 +37,14 @@ https://twilio.devpost.com/rules · https://info.devpost.com/terms
 > tokens back to Conversation Relay as they arrive, aborts in-flight generations when the caller
 > interrupts, and calls Google Gemini 3.5 Flash-Lite (streaming + tool calling) through an
 > OpenAI-compatible endpoint. Tools let the model search the supplier catalog, manage the cart,
-> check stock, suggest basket-affinity add-ons, repeat a returning customer's last order, create
-> a persisted order with frozen prices and reserved stock, and check order status. On
+> check stock, suggest basket-affinity add-ons, repeat a returning customer's last order, enforce
+> explicit two-step cross-turn order confirmation in code (`prepare_order` + `confirm_order`)
+> before persisting orders with frozen prices and reserved stock, and check order status. On
 > confirmation, Twilio's REST Messages API sends the order summary by SMS. The agent also
-> recognizes returning callers by phone number, supports spoken handoff to a human
-> (`<ConversationRelay>` end + `handoffData`) and switches the session language between
-> Spanish and English mid-call with Conversation Relay `language` messages.
+> recognizes returning callers by phone number, supports real human handoff (`<ConversationRelay>`
+> `end` + `handoffData` routed to a signed `POST /twiml/handoff` `<Connect action>` endpoint that
+> returns `<Dial>` to the shop), switches the session language between Spanish and English mid-call
+> with Conversation Relay `language` messages, and enforces built-in call/SMS/API rate limits.
 
 ## Video script (~90–120 s, record a real call; English audio or English subtitles)
 
