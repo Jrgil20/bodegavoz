@@ -49,6 +49,31 @@ Los jueces pueden llamar hasta el final del juicio, así que el número Twilio n
 7. Grabar el video con una llamada real (las reglas exigen traducción al inglés del video; sin marcas de terceros) y tomar capturas reales del demo público.
 8. Enviar en Devpost: el usuario debe **confirmar explícitamente** la aceptación de reglas (`https://twilio.devpost.com/rules`), términos (`https://info.devpost.com/terms`) y elegibilidad; las respuestas del formulario están en `docs/devpost-submission.md`; subir `docs/architecture.png` como diagrama de arquitectura.
 
+## Retomar desde un clon nuevo (u otra máquina)
+
+Todo el código, los tests, la documentación, el diagrama, las capturas y los borradores están en el repo (`main` = `8f85da4` o posterior). Lo que **no** está en el repo (a propósito) y hay que recrear en local:
+
+- **`.env`**: copiar `.env.example` y rellenar las claves reales (nunca commitearlas):
+  ```bash
+  git clone https://github.com/Jrgil20/bodegavoz.git && cd bodegavoz
+  cp .env.example .env && chmod 600 .env
+  ```
+  - `LLM_PROVIDER=gemini`, `LLM_MODEL=gemini-3.5-flash-lite`, `LLM_API_KEY=<API key de Google AI Studio>`
+  - `TWILIO_ACCOUNT_SID=AC…` y `TWILIO_AUTH_TOKEN=<Auth Token>` (no sirve una API Key `SK…`)
+- **`.local/`** (ignorado por git): copia local del ledger de Perplexity; el resumen de presupuesto está abajo y en este mismo archivo.
+- **Cuenta Twilio / Devpost**: el registro del hackathon y la cuenta de Twilio viven en sus webs, no en el repo (Devpost: `registered`, envío pendiente).
+
+Comprobación rápida tras clonar:
+
+```bash
+npm ci
+npm run check                          # typecheck + 81 tests offline
+set -a && . ./.env && set +a
+npm run demo:call -- --repeat          # prueba local con Gemini real (sin Twilio)
+```
+
+Mapa de archivos para retomar: `docs/STATUS.md` (este archivo: pausa, fechas y plan) · `docs/DEPLOY.md` (Docker, túnel, Twilio paso a paso) · `docs/devpost-submission.md` (respuestas del formulario + guion del video) · `docs/architecture.png` (diagrama para Devpost) · `README.md` (arquitectura, configuración y límites) · `F0/F1/F2-REPORT.md` (evidencia de cada fase).
+
 ## Presupuesto Perplexity (allowance Engineering)
 
 - Tope de implementación acordado: **5,000 créditos** (mitad de los 10,000 del hackathon). Detalle en `.local/BUDGET.md`.
