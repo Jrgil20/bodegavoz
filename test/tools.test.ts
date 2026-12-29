@@ -1,0 +1,164 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { toolDefinitions } from "../src/tools.ts";
+import { createFixture, PHONE, run, runError } from "./helpers.ts";
+
+const DELIVERY = { customer_name: "María Pérez", delivery_address: "Calle 5, casa 12" };
+
+test("expone un esquema de objeto por herramienta", () => {
+  assert.deepEqual(
+    toolDefinitions.map(({ name }) => name),
+    ["search_products", "get_cart", "add_to_cart", "update_cart_item", "get_affinity_suggestions", "repeat_last_order", "confirm_order", "get_order_status"],
+  );
+  for (const { parameters } of toolDefinitions) assert.equal(parameters.type, "object");
+  const confirm = toolDefinitions.find(({ name }) => name === "confirm_order");
+  assert.deepEqual(confirm?.parameters.required, ["customer_name", "delivery_address"]);
+});
+
+test("el carrito suma, actualiza, elimina y calcula totales exactos", async (t) => {
+  const tools = createFixture(t).tools();
+  await run(tools, "add_to_cart", { name: "harina pan", quantity: 2 });
+  await run(tools, "add_to_cart", { product_id: "refresco-cola-2l", quantity: 1 });
+  let cart = await run(tools, "add_to_cart", { product_id: "sardinas-lata-170g", quantity: 3 });
+  assert.equal(cart.totalUsd, 7.8);
+
+  cart = await run(tools, "update_cart_item", { product_id: "harina-pan-1kg", quantity: 1 });
+  assert.equal(cart.totalUsd, 6.55);
+  cart = await run(tools, "update_cart_item", { product_id: "refresco-cola-2l", quantity: 0 });
+  assert.deepEqual(cart.items.map((item: { productId: string }) => item.productId), ["harina-pan-1kg", "sardinas-lata-170g"]);
+  assert.deepEqual(await run(tools, "get_cart"), cart);
+});
+
+test("la búsqueda descuenta lo que ya está en el carrito", async (t) => {
+  const tools = createFixture(t).tools();
+  await run(tools, "add_to_cart", { name: "café", quantity: 5 });
+  const { products } = await run(tools, "search_products", { query: "café" });
+  assert.equal(products[0].available, 35);
+  assert.equal(products[0].priceUsd, 3.2);
+});
+
+test("los errores vuelven en español y no alteran el carrito", async (t) => {
+  const tools = createFixture(t).tools();
+  await run(tools, "add_to_cart", { name: "huevos", quantity: 10 });
+  assert.match(await runError(tools, "add_to_cart", { name: "huevos", quantity: 6 }), /solo hay 15/);
+  assert.match(await runError(tools, "add_to_cart", { name: "bicicleta", quantity: 1 }), /No encontré/);
+  assert.match(await runError(tools, "add_to_cart", { name: "lata", quantity: 1 }), /Pregunta cuál/);
+  assert.match(await runError(tools, "add_to_cart", { quantity: 1 }), /qué producto/);
+  assert.match(await runError(tools, "add_to_cart", { name: "arroz", quantity: 1.5 }), /Datos inválidos.*quantity/);
+  assert.match(await runError(tools, "update_cart_item", { product_id: "arroz-1kg", quantity: 1 }), /no está en el carrito/);
+  assert.match(await runError(tools, "borrar_todo"), /no existe/);
+  const broken = await tools.execute("add_to_cart", "{roto");
+  assert.ok(!broken.ok && /JSON/.test(broken.error));
+  assert.equal((await run(tools, "get_cart")).totalUsd, 65);
+});
+
+test("acepta null en los campos opcionales", async (t) => {
+  const tools = createFixture(t).tools();
+  await run(tools, "add_to_cart", { product_id: null, name: "arroz", quantity: 1 });
+});
+
+test("sugiere complementos disponibles que no están en el carrito", async (t) => {
+  const { store, tools: create } = createFixture(t);
+  const tools = create();
+  const suggested = async () =>
+    (await run(tools, "get_affinity_suggestions")).suggestions.map((item: { productId: string }) => item.productId);
+
+  assert.deepEqual(await suggested(), []);
+  await run(tools, "add_to_cart", { name: "leche", quantity: 1 });
+  assert.deepEqual(await suggested(), ["cereal-maiz-300g", "avena-hojuelas-400g"]);
+  await run(tools, "add_to_cart", { name: "avena", quantity: 1 });
+  assert.deepEqual(await suggested(), ["cereal-maiz-300g"]);
+  store.createOrder({
+    customerPhone: "+584240000000",
+    customerName: "Otro",
+    deliveryAddress: "Calle 9",
+    items: [{ productId: "cereal-maiz-300g", quantity: 18 }],
+  });
+  assert.deepEqual(await suggested(), []);
+});
+
+test("confirmar guarda el pedido, aparta stock, avisa por SMS y vacía el carrito", async (t) => {
+  const { store, sms, tools: create } = createFixture(t);
+  const tools = create();
+  await run(tools, "add_to_cart", { name: "arroz", quantity: 4 });
+  const result = await run(tools, "confirm_order", { ...DELIVERY, notes: "Tocar el timbre" });
+
+  assert.equal(result.orderId, "BV-1001");
+  assert.equal(result.totalUsd, 5.2);
+  const order = store.getOrder("BV-1001");
+  assert.equal(order?.status, "Por confirmar");
+  assert.equal(order?.customerPhone, PHONE);
+  assert.equal(order?.notes, "Tocar el timbre");
+  assert.equal(order?.smsStatus, "simulated");
+  assert.equal(order?.items[0]?.unitPriceUsd, 1.3);
+  assert.equal(store.availableStock("arroz-1kg"), 46);
+  assert.equal(sms[0]?.to, PHONE);
+  assert.match(await runError(tools, "confirm_order", DELIVERY), /BV-1001 ya fue creado/);
+  assert.equal(store.listOrders().length, 1);
+});
+
+test("no crea el pedido sin carrito, nombre, dirección o teléfono visible", async (t) => {
+  const { store, tools: create } = createFixture(t);
+  const tools = create();
+  assert.match(await runError(tools, "confirm_order", DELIVERY), /vacío/);
+  await run(tools, "add_to_cart", { name: "arroz", quantity: 1 });
+  assert.match(await runError(tools, "confirm_order", { delivery_address: "Calle 1" }), /Falta el nombre/);
+  assert.match(await runError(tools, "confirm_order", { customer_name: "Ana", delivery_address: " " }), /Falta la dirección/);
+
+  const hidden = create({ phone: undefined });
+  await run(hidden, "add_to_cart", { name: "arroz", quantity: 1 });
+  assert.match(await runError(hidden, "confirm_order", DELIVERY), /número visible/);
+  assert.deepEqual(store.listOrders(), []);
+});
+
+test("dos llamadas no pueden vender las mismas existencias", async (t) => {
+  const { store, tools: create } = createFixture(t);
+  const [one, two] = [create(), create({ phone: "+584240000000" })];
+  await run(one, "add_to_cart", { name: "huevos", quantity: 10 });
+  await run(two, "add_to_cart", { name: "huevos", quantity: 10 });
+  await run(one, "confirm_order", DELIVERY);
+  assert.match(await runError(two, "confirm_order", DELIVERY), /quedan 5/);
+  assert.equal(store.availableStock("huevos-carton-30"), 5);
+});
+
+test("el mínimo de orden, si está activo, indica cuánto falta", async (t) => {
+  const tools = createFixture(t).tools({ minOrderUsd: 10 });
+  const cart = await run(tools, "add_to_cart", { name: "arroz", quantity: 1 });
+  assert.equal(cart.missingForMinimumUsd, 8.7);
+  assert.match(await runError(tools, "confirm_order", DELIVERY), /faltan 8\.70 USD/);
+  await run(tools, "add_to_cart", { name: "arroz", quantity: 7 });
+  await run(tools, "confirm_order", DELIVERY);
+});
+
+test("repite el último pedido y separa lo que ya no alcanza", async (t) => {
+  const { tools: create } = createFixture(t);
+  assert.match(await runError(create(), "repeat_last_order"), /no tiene pedidos/);
+
+  const first = create();
+  await run(first, "add_to_cart", { name: "arroz", quantity: 2 });
+  await run(first, "add_to_cart", { name: "huevos", quantity: 8 });
+  await run(first, "confirm_order", DELIVERY);
+
+  const second = create();
+  const repeated = await run(second, "repeat_last_order");
+  assert.deepEqual(repeated.items.map((item: any) => [item.productId, item.quantity]), [["arroz-1kg", 2]]);
+  assert.deepEqual(repeated.unavailable, [{ name: "Huevos cartón de 30", requested: 8, available: 7 }]);
+});
+
+test("consulta el estado por número dictado, por teléfono local o por la llamada", async (t) => {
+  const { tools: create } = createFixture(t);
+  const tools = create();
+  await run(tools, "add_to_cart", { name: "arroz", quantity: 1 });
+  await run(tools, "confirm_order", DELIVERY);
+
+  for (const args of [{ order_id: "bv 1001" }, { order_id: "1001" }, { phone: "0414 123 4567" }, {}]) {
+    const status = await run(tools, "get_order_status", args);
+    assert.equal(status.orderId, "BV-1001");
+    assert.equal(status.status, "Por confirmar");
+    assert.equal(status.totalUsd, 1.3);
+    assert.ok(status.createdAt);
+    assert.equal(status.deliveryAddress, undefined);
+  }
+  assert.match(await runError(tools, "get_order_status", { order_id: "9999" }), /No existe/);
+  assert.match(await runError(tools, "get_order_status", { phone: "04249999999" }), /No hay pedidos/);
+});

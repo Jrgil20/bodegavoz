@@ -1,0 +1,290 @@
+import { z } from "zod";
+import { AFFINITY } from "./affinity.ts";
+import type { Catalog, Product } from "./catalog.ts";
+import type { ToolDefinition } from "./llm.ts";
+import { lineTotal, sumUsd } from "./money.ts";
+import { normalizePhone } from "./phone.ts";
+import type { SmsResult } from "./sms.ts";
+import { type Order, OrderError, type Store } from "./store.ts";
+
+z.config(z.locales.es());
+
+const MAX_SUGGESTIONS = 3;
+
+const requiredText = (missing: string, max: number) =>
+  z.string({ error: missing }).trim().min(1, missing).max(max);
+
+const schemas = {
+  search_products: z.object({
+    query: z.string().trim().min(1).max(100).describe("Nombre o apodo del producto, por ejemplo: harina pan"),
+    limit: z.number().int().min(1).max(10).optional().describe("Máximo de resultados, 5 por defecto"),
+  }),
+  get_cart: z.object({}),
+  add_to_cart: z.object({
+    product_id: z.string().optional().describe("Id exacto devuelto por search_products"),
+    name: z.string().max(100).optional().describe("Nombre del producto si no tienes el id"),
+    quantity: z.number().int().min(1).max(999).describe("Unidades que se suman al carrito"),
+  }),
+  update_cart_item: z.object({
+    product_id: z.string().describe("Id del producto que ya está en el carrito"),
+    quantity: z.number().int().min(0).max(999).describe("Cantidad final; 0 elimina el producto"),
+  }),
+  get_affinity_suggestions: z.object({}),
+  repeat_last_order: z.object({}),
+  confirm_order: z.object({
+    customer_name: requiredText("Falta el nombre del cliente; pídeselo.", 80),
+    delivery_address: requiredText("Falta la dirección de entrega; pídesela.", 200),
+    notes: z.string().trim().max(200).optional().describe("Indicaciones para la entrega"),
+  }),
+  get_order_status: z.object({
+    order_id: z.string().optional().describe("Número de pedido, por ejemplo BV-1001"),
+    phone: z.string().optional().describe("Teléfono del cliente; si se omite se usa el de la llamada"),
+  }),
+};
+
+type ToolName = keyof typeof schemas;
+type Args<N extends ToolName> = z.infer<(typeof schemas)[N]>;
+
+const descriptions: Record<ToolName, string> = {
+  search_products: "Busca productos del catálogo por nombre o apodo. Devuelve precio en USD y existencias actuales.",
+  get_cart: "Devuelve el carrito de esta llamada con cantidades, precios y total.",
+  add_to_cart: "Suma unidades de un producto al carrito. Indica product_id o name.",
+  update_cart_item: "Cambia la cantidad de un producto del carrito; con 0 lo elimina.",
+  get_affinity_suggestions: "Sugiere complementos disponibles según lo que hay en el carrito.",
+  repeat_last_order: "Carga en el carrito el último pedido del cliente que llama, con precios y existencias actuales.",
+  confirm_order:
+    "Crea el pedido definitivo. Úsala solo después de repetir productos, total, nombre y dirección, y de que el cliente acepte de forma explícita.",
+  get_order_status: "Consulta estado, total y fecha de un pedido por número o por teléfono.",
+};
+
+export const toolDefinitions: ToolDefinition[] = (Object.keys(schemas) as ToolName[]).map((name) => {
+  const { $schema: _, ...parameters } = z.toJSONSchema(schemas[name], { io: "input" });
+  return { name, description: descriptions[name], parameters };
+});
+
+export type ToolResult = { ok: true; [key: string]: unknown } | { ok: false; error: string };
+
+/** A business rule failure whose message goes back to the model. */
+class ToolError extends Error {}
+
+export interface OrderToolsOptions {
+  catalog: Catalog;
+  store: Store;
+  /** Normalized caller number, or undefined when the call hides it. */
+  phone: string | undefined;
+  sendSms: (to: string, order: Order) => Promise<SmsResult>;
+  minOrderUsd?: number;
+  onOrderCreated?: (order: Order, sms: SmsResult) => void;
+}
+
+/** Tools and cart of a single call. */
+export class OrderTools {
+  readonly #options: OrderToolsOptions;
+  readonly #cart = new Map<string, number>();
+  #confirmed: Order | undefined;
+
+  constructor(options: OrderToolsOptions) {
+    this.#options = options;
+  }
+
+  /** Runs a tool requested by the model. Every failure is returned, never thrown. */
+  async execute(name: string, rawArguments: string): Promise<ToolResult> {
+    if (!Object.hasOwn(schemas, name)) return { ok: false, error: `La herramienta ${name} no existe.` };
+    try {
+      return { ok: true, ...(await this.#run(name as ToolName, parseArguments(rawArguments))) };
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        const issues = error.issues.map(({ path, message }) => (path.length ? `${path.join(".")}: ${message}` : message));
+        return { ok: false, error: `Datos inválidos. ${issues.join(" ")}` };
+      }
+      if (error instanceof ToolError || error instanceof OrderError) return { ok: false, error: error.message };
+      return { ok: false, error: "Hubo un problema interno al procesar la solicitud. Intenta de nuevo." };
+    }
+  }
+
+  #run(name: ToolName, args: unknown): object | Promise<object> {
+    switch (name) {
+      case "search_products":
+        return this.#search(schemas[name].parse(args));
+      case "get_cart":
+        return this.#cartView();
+      case "add_to_cart":
+        return this.#add(schemas[name].parse(args));
+      case "update_cart_item":
+        return this.#update(schemas[name].parse(args));
+      case "get_affinity_suggestions":
+        return this.#suggest();
+      case "repeat_last_order":
+        return this.#repeatLastOrder();
+      case "confirm_order":
+        return this.#confirm(schemas[name].parse(args));
+      case "get_order_status":
+        return this.#status(schemas[name].parse(args));
+    }
+  }
+
+  #search({ query, limit }: Args<"search_products">) {
+    const products = this.#options.catalog.search(query, limit);
+    if (products.length === 0) throw new ToolError(`No encontré "${query}" en el catálogo.`);
+    return { products: products.map((product) => this.#productView(product)) };
+  }
+
+  #add({ product_id, name, quantity }: Args<"add_to_cart">) {
+    const product = this.#findProduct(product_id, name);
+    this.#setQuantity(product, (this.#cart.get(product.id) ?? 0) + quantity);
+    return { added: { productId: product.id, name: product.name, quantity }, ...this.#cartView() };
+  }
+
+  #update({ product_id, quantity }: Args<"update_cart_item">) {
+    const product = this.#options.catalog.get(product_id);
+    if (!product || !this.#cart.has(product_id)) throw new ToolError("Ese producto no está en el carrito.");
+    if (quantity === 0) this.#cart.delete(product_id);
+    else this.#setQuantity(product, quantity);
+    return this.#cartView();
+  }
+
+  #suggest() {
+    const { catalog } = this.#options;
+    const ids = new Set([...this.#cart.keys()].flatMap((id) => AFFINITY[id] ?? []));
+    const suggestions = [...ids]
+      .filter((id) => !this.#cart.has(id) && this.#remaining(id) > 0)
+      .flatMap((id) => catalog.get(id) ?? [])
+      .slice(0, MAX_SUGGESTIONS);
+    return { suggestions: suggestions.map((product) => this.#productView(product)) };
+  }
+
+  #repeatLastOrder() {
+    const { catalog, store, phone } = this.#options;
+    const last = phone && store.getLastOrder(phone);
+    if (!last) throw new ToolError("Este cliente no tiene pedidos anteriores.");
+
+    const unavailable: { name: string; requested: number; available: number }[] = [];
+    for (const { productId, name, quantity } of last.items) {
+      const available = store.availableStock(productId);
+      if (catalog.get(productId) && quantity <= available) this.#cart.set(productId, quantity);
+      else unavailable.push({ name, requested: quantity, available });
+    }
+    return { repeatedOrderId: last.id, unavailable, ...this.#cartView() };
+  }
+
+  async #confirm({ customer_name, delivery_address, notes }: Args<"confirm_order">) {
+    const { store, phone, sendSms, minOrderUsd = 0, onOrderCreated } = this.#options;
+    if (this.#cart.size === 0) {
+      throw new ToolError(
+        this.#confirmed
+          ? `El pedido ${this.#confirmed.id} ya fue creado y el carrito está vacío. No lo confirmes otra vez.`
+          : "El carrito está vacío; agrega productos antes de confirmar.",
+      );
+    }
+    if (!phone) {
+      throw new ToolError("La llamada no muestra un número de teléfono. Pide al cliente que llame con su número visible.");
+    }
+    const missing = missingForMinimum(this.#cartView().totalUsd, minOrderUsd);
+    if (missing > 0) {
+      throw new ToolError(`El pedido mínimo es de ${minOrderUsd.toFixed(2)} USD; faltan ${missing.toFixed(2)} USD.`);
+    }
+
+    const order = store.createOrder({
+      customerPhone: phone,
+      customerName: customer_name.replace(/\s+/g, " "),
+      deliveryAddress: delivery_address.replace(/\s+/g, " "),
+      notes,
+      items: [...this.#cart].map(([productId, quantity]) => ({ productId, quantity })),
+    });
+    // Cleared before awaiting the SMS so an overlapping confirmation cannot duplicate the order.
+    this.#cart.clear();
+    this.#confirmed = order;
+
+    const sms = await sendSms(phone, order);
+    onOrderCreated?.(order, sms);
+    store.setSmsStatus(order.id, sms.status);
+    return {
+      orderId: order.id,
+      status: order.status,
+      totalUsd: order.totalUsd,
+      items: order.items.map(({ name, quantity }) => ({ name, quantity })),
+      smsStatus: sms.status,
+    };
+  }
+
+  #status({ order_id, phone }: Args<"get_order_status">) {
+    const { store } = this.#options;
+    if (order_id) {
+      // Speech may arrive as "BV 1001", "bv1001" or just "1001".
+      const order = store.getOrder(`BV-${order_id.replace(/\D/g, "")}`);
+      if (!order) throw new ToolError(`No existe ningún pedido con el número ${order_id}.`);
+      return statusView(order);
+    }
+    const lookup = phone ? normalizePhone(phone) : this.#options.phone;
+    const order = lookup && store.getLastOrder(lookup);
+    if (!order) throw new ToolError("No hay pedidos registrados con ese teléfono.");
+    return statusView(order);
+  }
+
+  #findProduct(id: string | undefined, name: string | undefined): Product {
+    const byId = id ? this.#options.catalog.get(id) : undefined;
+    if (byId) return byId;
+    if (!name) {
+      throw new ToolError(id ? `No existe el producto ${id}; búscalo primero.` : "Indica qué producto quieres agregar.");
+    }
+    const match = this.#options.catalog.resolve(name);
+    if (match.kind === "found") return match.product;
+    if (match.kind === "none") throw new ToolError(`No encontré "${name}" en el catálogo.`);
+    const options = match.options.map((option) => `${option.name} (${option.id})`).join(", ");
+    throw new ToolError(`"${name}" no es preciso. Pregunta cuál prefiere: ${options}.`);
+  }
+
+  #setQuantity(product: Product, quantity: number): void {
+    const available = this.#options.store.availableStock(product.id);
+    if (quantity > available) {
+      throw new ToolError(
+        available === 0
+          ? `${product.name} está agotado.`
+          : `No hay suficiente ${product.name}: el carrito quedaría con ${quantity} y solo hay ${available}.`,
+      );
+    }
+    this.#cart.set(product.id, quantity);
+  }
+
+  /** Units still free after what this call already holds. */
+  #remaining(productId: string): number {
+    return Math.max(0, this.#options.store.availableStock(productId) - (this.#cart.get(productId) ?? 0));
+  }
+
+  #productView({ id, name, priceUsd, unit }: Product) {
+    return { productId: id, name, priceUsd, unit, available: this.#remaining(id) };
+  }
+
+  #cartView() {
+    const items = [...this.#cart].flatMap(([id, quantity]) => {
+      const product = this.#options.catalog.get(id);
+      if (!product) return [];
+      const lineTotalUsd = lineTotal(product.priceUsd, quantity);
+      return [{ ...this.#productView(product), quantity, lineTotalUsd }];
+    });
+    const totalUsd = sumUsd(items.map((item) => item.lineTotalUsd));
+    const missing = missingForMinimum(totalUsd, this.#options.minOrderUsd ?? 0);
+    return { items, totalUsd, ...(missing > 0 ? { missingForMinimumUsd: missing } : {}) };
+  }
+}
+
+/** Amount still needed to reach the minimum order; 0 when reached or disabled. */
+export function missingForMinimum(totalUsd: number, minOrderUsd: number): number {
+  return Math.max(0, sumUsd([minOrderUsd, -totalUsd]));
+}
+
+function statusView({ id, status, totalUsd, createdAt }: Order) {
+  return { orderId: id, status, totalUsd, createdAt };
+}
+
+function parseArguments(raw: string): unknown {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw || "{}");
+  } catch {
+    throw new ToolError("Los argumentos de la herramienta no son JSON válido.");
+  }
+  if (typeof parsed !== "object" || parsed === null) return parsed;
+  // Some models send null for optional fields they mean to omit.
+  return Object.fromEntries(Object.entries(parsed).filter(([, value]) => value !== null));
+}
