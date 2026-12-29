@@ -79,7 +79,12 @@ test("un pedido creado durante la interrupción queda en el historial antes del 
   const sms = Promise.withResolvers<void>();
   const tools = create({ sendSms: () => sms.promise.then(() => ({ sent: false, status: "simulated" })) });
   await tools.execute("add_to_cart", '{"name":"arroz","quantity":1}');
-  const model = new ScriptedModel(calls("confirm_order", { customer_name: "Ana", delivery_address: "Calle 1" }), says("Ya está creado."));
+  const prepared = await tools.execute("prepare_order", '{"customer_name":"Ana","delivery_address":"Calle 1"}');
+  assert.ok(prepared.ok);
+  const model = new ScriptedModel(
+    calls("confirm_order", { confirmation_token: prepared.confirmationToken, customer_confirmed: true }),
+    says("Ya está creado."),
+  );
   const agent = new AgentSession({ model, tools, systemPrompt: "Reglas" });
 
   const first = agent.respond("Sí", () => {});
@@ -90,6 +95,45 @@ test("un pedido creado durante la interrupción queda en el historial antes del 
   assert.equal((await first).status, "aborted");
   assert.equal((await second).status, "completed");
   assert.deepEqual(agent.history.map(({ role }) => role), ["system", "user", "assistant", "tool", "user", "assistant"]);
+  assert.equal(store.listOrders().length, 1);
+});
+
+test("impide que el modelo confirme el pedido en el mismo turno que prepare_order", async (t) => {
+  const { store, tools: create } = createFixture(t);
+  const tools = create();
+  let capturedToken = "";
+  const model = new ScriptedModel(
+    batch("", ["add_to_cart", { name: "arroz", quantity: 1 }], ["prepare_order", { customer_name: "Ana", delivery_address: "Calle 1" }]),
+    async function* (messages) {
+      const prep = messages
+        .filter((m) => m.role === "tool")
+        .map((m) => JSON.parse(m.content) as { confirmationToken?: string })
+        .findLast((r) => r.confirmationToken);
+      capturedToken = prep?.confirmationToken ?? "";
+      yield {
+        type: "tool_calls",
+        calls: [{ id: "eager", name: "confirm_order", arguments: JSON.stringify({ confirmation_token: capturedToken, customer_confirmed: true }) }],
+      };
+    },
+    says("Es 1 de Arroz, total 1.30 dólares, para Ana en Calle 1. ¿Confirmas?"),
+    async function* () {
+      yield {
+        type: "tool_calls",
+        calls: [{ id: "ok", name: "confirm_order", arguments: JSON.stringify({ confirmation_token: capturedToken, customer_confirmed: true }) }],
+      };
+    },
+    says("Listo, pedido creado."),
+  );
+  const agent = new AgentSession({ model, tools, systemPrompt: "Reglas" });
+
+  const spoken: string[] = [];
+  await agent.respond("Quiero 1 arroz para Ana en Calle 1", (tok) => spoken.push(tok));
+  // Blocked in turn 1: no order created yet, model had to ask the caller first.
+  assert.equal(store.listOrders().length, 0);
+  assert.match(spoken.join(""), /¿Confirmas\?/);
+
+  // Allowed in turn 2 after the caller replies.
+  await agent.respond("Sí, confirmo", () => {});
   assert.equal(store.listOrders().length, 1);
 });
 
@@ -109,6 +153,7 @@ test("el prompt del sistema exige confirmación e incluye al cliente recurrente"
   const { store } = createFixture(t);
   const base = { phoneVisible: true, welcomeGreeting: "Hola", minOrderUsd: 0 };
   const unknown = buildSystemPrompt({ ...base, customer: undefined, lastOrder: undefined });
+  assert.match(unknown, /prepare_order/);
   assert.match(unknown, /confirmación explícita/);
   assert.match(unknown, /Nunca inventes/);
   assert.match(unknown, /cliente nuevo/);
@@ -130,7 +175,7 @@ test("la transferencia termina el turno sin otra petición al modelo ni más her
   const model = new ScriptedModel(
     batch("Te transfiero.", ["add_to_cart", { name: "arroz", quantity: 1 }], ["transfer_to_human", { reason: "Reclamo" }], [
       "confirm_order",
-      { customer_name: "Ana", delivery_address: "Calle 1" },
+      { confirmation_token: "x", customer_confirmed: true },
     ]),
   );
   const agent = new AgentSession({ model, tools, systemPrompt: "Reglas" });

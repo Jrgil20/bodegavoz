@@ -1,18 +1,38 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { toLanguage, toolDefinitions } from "../src/tools.ts";
+import { type OrderTools, toLanguage, toolDefinitions } from "../src/tools.ts";
 import { createFixture, PHONE, run, runError } from "./helpers.ts";
 
 const DELIVERY = { customer_name: "María Pérez", delivery_address: "Calle 5, casa 12" };
 
+async function confirmPrepared(tools: OrderTools, delivery: object = DELIVERY) {
+  const prepared = await run(tools, "prepare_order", delivery);
+  tools.advanceTurn();
+  return run(tools, "confirm_order", { confirmation_token: prepared.confirmationToken, customer_confirmed: true });
+}
+
 test("expone un esquema de objeto por herramienta", () => {
   assert.deepEqual(
     toolDefinitions.map(({ name }) => name),
-    ["search_products", "get_cart", "add_to_cart", "update_cart_item", "get_affinity_suggestions", "repeat_last_order", "confirm_order", "get_order_status", "transfer_to_human", "set_language"],
+    [
+      "search_products",
+      "get_cart",
+      "add_to_cart",
+      "update_cart_item",
+      "get_affinity_suggestions",
+      "repeat_last_order",
+      "prepare_order",
+      "confirm_order",
+      "get_order_status",
+      "transfer_to_human",
+      "set_language",
+    ],
   );
   for (const { parameters } of toolDefinitions) assert.equal(parameters.type, "object");
+  const prepare = toolDefinitions.find(({ name }) => name === "prepare_order");
+  assert.deepEqual(prepare?.parameters.required, ["customer_name", "delivery_address"]);
   const confirm = toolDefinitions.find(({ name }) => name === "confirm_order");
-  assert.deepEqual(confirm?.parameters.required, ["customer_name", "delivery_address"]);
+  assert.deepEqual(confirm?.parameters.required, ["confirmation_token", "customer_confirmed"]);
 });
 
 test("el carrito suma, actualiza, elimina y calcula totales exactos", async (t) => {
@@ -81,7 +101,7 @@ test("confirmar guarda el pedido, aparta stock, avisa por SMS y vacía el carrit
   const { store, sms, tools: create } = createFixture(t);
   const tools = create();
   await run(tools, "add_to_cart", { name: "arroz", quantity: 4 });
-  const result = await run(tools, "confirm_order", { ...DELIVERY, notes: "Tocar el timbre" });
+  const result = await confirmPrepared(tools, { ...DELIVERY, notes: "Tocar el timbre" });
 
   assert.equal(result.orderId, "BV-1001");
   assert.equal(result.totalUsd, 5.2);
@@ -93,21 +113,69 @@ test("confirmar guarda el pedido, aparta stock, avisa por SMS y vacía el carrit
   assert.equal(order?.items[0]?.unitPriceUsd, 1.3);
   assert.equal(store.availableStock("arroz-1kg"), 46);
   assert.equal(sms[0]?.to, PHONE);
-  assert.match(await runError(tools, "confirm_order", DELIVERY), /BV-1001 ya fue creado/);
+  assert.match(await runError(tools, "confirm_order", { confirmation_token: "abc", customer_confirmed: true }), /BV-1001 ya fue creado/);
   assert.equal(store.listOrders().length, 1);
+});
+
+test("exige prepare_order, turno posterior, confirmación explícita y carrito sin cambios", async (t) => {
+  const { store, tools: create } = createFixture(t);
+  const tools = create();
+  await run(tools, "add_to_cart", { name: "arroz", quantity: 2 });
+
+  // Without prepare_order
+  assert.match(
+    await runError(tools, "confirm_order", { confirmation_token: "inventado", customer_confirmed: true }),
+    /prepare_order/,
+  );
+
+  // Same turn as prepare_order -> blocked
+  const first = await run(tools, "prepare_order", DELIVERY);
+  assert.ok(typeof first.confirmationToken === "string" && first.confirmationToken.length > 0);
+  assert.match(
+    await runError(tools, "confirm_order", { confirmation_token: first.confirmationToken, customer_confirmed: true }),
+    /siguiente turno/,
+  );
+
+  // Next turn, but customer_confirmed is false or token is wrong -> blocked
+  tools.advanceTurn();
+  assert.match(
+    await runError(tools, "confirm_order", { confirmation_token: first.confirmationToken, customer_confirmed: false }),
+    /confirmar/,
+  );
+  assert.match(
+    await runError(tools, "confirm_order", { confirmation_token: "equivocado", customer_confirmed: true }),
+    /no coincide/,
+  );
+
+  // Modifying cart invalidates pending confirmation token
+  await run(tools, "add_to_cart", { name: "café", quantity: 1 });
+  tools.advanceTurn();
+  assert.match(
+    await runError(tools, "confirm_order", { confirmation_token: first.confirmationToken, customer_confirmed: true }),
+    /prepare_order/,
+  );
+  assert.deepEqual(store.listOrders(), []);
+
+  // Re-preparing and confirming on a subsequent turn succeeds with the updated cart
+  const second = await run(tools, "prepare_order", DELIVERY);
+  tools.advanceTurn();
+  const order = await run(tools, "confirm_order", { confirmation_token: second.confirmationToken, customer_confirmed: true });
+  assert.equal(order.orderId, "BV-1001");
+  assert.equal(order.totalUsd, 5.8);
 });
 
 test("no crea el pedido sin carrito, nombre, dirección o teléfono visible", async (t) => {
   const { store, tools: create } = createFixture(t);
   const tools = create();
-  assert.match(await runError(tools, "confirm_order", DELIVERY), /vacío/);
+  assert.match(await runError(tools, "prepare_order", DELIVERY), /vacío/);
+  assert.match(await runError(tools, "confirm_order", { confirmation_token: "x", customer_confirmed: true }), /vacío/);
   await run(tools, "add_to_cart", { name: "arroz", quantity: 1 });
-  assert.match(await runError(tools, "confirm_order", { delivery_address: "Calle 1" }), /Falta el nombre/);
-  assert.match(await runError(tools, "confirm_order", { customer_name: "Ana", delivery_address: " " }), /Falta la dirección/);
+  assert.match(await runError(tools, "prepare_order", { delivery_address: "Calle 1" }), /Falta el nombre/);
+  assert.match(await runError(tools, "prepare_order", { customer_name: "Ana", delivery_address: " " }), /Falta la dirección/);
 
   const hidden = create({ phone: undefined });
   await run(hidden, "add_to_cart", { name: "arroz", quantity: 1 });
-  assert.match(await runError(hidden, "confirm_order", DELIVERY), /número visible/);
+  assert.match(await runError(hidden, "prepare_order", DELIVERY), /número visible/);
   assert.deepEqual(store.listOrders(), []);
 });
 
@@ -116,8 +184,15 @@ test("dos llamadas no pueden vender las mismas existencias", async (t) => {
   const [one, two] = [create(), create({ phone: "+584240000000" })];
   await run(one, "add_to_cart", { name: "huevos", quantity: 10 });
   await run(two, "add_to_cart", { name: "huevos", quantity: 10 });
-  await run(one, "confirm_order", DELIVERY);
-  assert.match(await runError(two, "confirm_order", DELIVERY), /quedan 5/);
+  const prepOne = await run(one, "prepare_order", DELIVERY);
+  const prepTwo = await run(two, "prepare_order", DELIVERY);
+  one.advanceTurn();
+  two.advanceTurn();
+  await run(one, "confirm_order", { confirmation_token: prepOne.confirmationToken, customer_confirmed: true });
+  assert.match(
+    await runError(two, "confirm_order", { confirmation_token: prepTwo.confirmationToken, customer_confirmed: true }),
+    /quedan 5/,
+  );
   assert.equal(store.availableStock("huevos-carton-30"), 5);
 });
 
@@ -125,9 +200,9 @@ test("el mínimo de orden, si está activo, indica cuánto falta", async (t) => 
   const tools = createFixture(t).tools({ minOrderUsd: 10 });
   const cart = await run(tools, "add_to_cart", { name: "arroz", quantity: 1 });
   assert.equal(cart.missingForMinimumUsd, 8.7);
-  assert.match(await runError(tools, "confirm_order", DELIVERY), /faltan 8\.70 USD/);
+  assert.match(await runError(tools, "prepare_order", DELIVERY), /faltan 8\.70 USD/);
   await run(tools, "add_to_cart", { name: "arroz", quantity: 7 });
-  await run(tools, "confirm_order", DELIVERY);
+  await confirmPrepared(tools, DELIVERY);
 });
 
 test("repite el último pedido y separa lo que ya no alcanza", async (t) => {
@@ -137,7 +212,7 @@ test("repite el último pedido y separa lo que ya no alcanza", async (t) => {
   const first = create();
   await run(first, "add_to_cart", { name: "arroz", quantity: 2 });
   await run(first, "add_to_cart", { name: "huevos", quantity: 8 });
-  await run(first, "confirm_order", DELIVERY);
+  await confirmPrepared(first, DELIVERY);
 
   const second = create();
   const repeated = await run(second, "repeat_last_order");
@@ -149,7 +224,7 @@ test("consulta el estado por número dictado, por teléfono local o por la llama
   const { tools: create } = createFixture(t);
   const tools = create();
   await run(tools, "add_to_cart", { name: "arroz", quantity: 1 });
-  await run(tools, "confirm_order", DELIVERY);
+  await confirmPrepared(tools, DELIVERY);
 
   for (const args of [{ order_id: "bv 1001" }, { order_id: "1001" }, { phone: "0414 123 4567" }, {}]) {
     const status = await run(tools, "get_order_status", args);

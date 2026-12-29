@@ -38,3 +38,34 @@ test("acepta el teléfono de la demo como lo escribe la gente y rechaza lo que n
   }
   assert.equal(loadConfig({ DEMO_PHONE_NUMBER: "+15550001111" }).smsCredentials, undefined);
 });
+
+test("rechaza API Keys SK en TWILIO_ACCOUNT_SID y exige prefijo AC", () => {
+  assert.throws(() => loadConfig({ TWILIO_ACCOUNT_SID: "SK1234567890" }), /AC[\s\S]*TWILIO_ACCOUNT_SID/);
+  assert.equal(loadConfig({ TWILIO_ACCOUNT_SID: "AC1234567890" }).smsCredentials, undefined);
+});
+
+test("valida HANDOFF_PHONE_NUMBER en formato E.164", () => {
+  assert.equal(loadConfig({}).handoffPhoneNumber, undefined);
+  assert.equal(loadConfig({ HANDOFF_PHONE_NUMBER: " +584141234567 " }).handoffPhoneNumber, "+584141234567");
+  for (const bad of ["04141234567", "+1 (555) 000-1111", "abc", "+123"]) {
+    assert.throws(() => loadConfig({ HANDOFF_PHONE_NUMBER: bad }), /HANDOFF_PHONE_NUMBER/, bad);
+  }
+});
+
+test("carga límites de consumo por defecto y permite ajustarlos o desactivarlos con 0", () => {
+  assert.deepEqual(loadConfig({}).limits, {
+    maxConcurrentCalls: 3,
+    maxCallsPerHour: 20,
+    maxCallsPerDay: 60,
+    maxCallsPerCallerPerHour: 10,
+    maxCallDurationSeconds: 300,
+    maxTurnsPerCall: 30,
+    maxSmsPerDay: 30,
+    apiRateLimitPerMinute: 120,
+  });
+  const custom = loadConfig({ MAX_CONCURRENT_CALLS: "0", MAX_CALLS_PER_DAY: "15", MAX_TURNS_PER_CALL: "12" });
+  assert.equal(custom.limits.maxConcurrentCalls, 0);
+  assert.equal(custom.limits.maxCallsPerDay, 15);
+  assert.equal(custom.limits.maxTurnsPerCall, 12);
+  assert.throws(() => loadConfig({ MAX_CALLS_PER_HOUR: "-1" }), /MAX_CALLS_PER_HOUR/);
+});

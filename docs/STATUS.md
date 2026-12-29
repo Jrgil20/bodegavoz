@@ -6,8 +6,7 @@ Actualizado: 2026-12-29.
 
 - **Repo público:** https://github.com/Jrgil20/bodegavoz (licencia MIT, rama `main`).
 - **Hackathon:** Twilio Voice AI Hackathon, **Track 1 — The Voice AI Agent** (registrado en Devpost; envío pendiente).
-- **Código:** backend completo (F0), página de demo + simulador + README + CI (F1), handoff a humano + cambio de idioma + Docker/deploy (F2). Ver `F0-REPORT.md`, `F1-REPORT.md`, `F2-REPORT.md`.
-- **Tests:** **81/81** en verde (`npm run typecheck` + `npm test`, offline). Nota: el handoff cierra la llamada con `end` + `handoffData`; la transferencia real con `<Connect action>` queda como seguimiento.
+- **Código:** backend completo (F0), página de demo + simulador + README + CI (F1), handoff a humano + cambio de idioma + Docker/deploy (F2), y endurecimiento previo al 5 de enero: transferencia real `<Connect action="/twiml/handoff">` + `<Dial>` (`HANDOFF_PHONE_NUMBER`), confirmación de pedido forzada en código (`prepare_order` + `confirm_order` en turno posterior con token y versión de carrito), rate limiting / topes de consumo (`src/limits.ts`) y validación de `TWILIO_ACCOUNT_SID` (`AC…`, rechazando API Keys `SK…`). Ver `F0-REPORT.md`, `F1-REPORT.md`, `F2-REPORT.md`.
 - **Probado con Gemini real en local (29 dic):** `LLM_PROVIDER=gemini` + `gemini-3.5-flash-lite` completó `npm run demo:call -- --repeat` en 47.7 s: 2 llamadas, saludo por nombre a la clienta recurrente, repetir último pedido, sugerencia por afinidad y pedidos BV-1001/BV-1002 creados.
 - **Calidad:** `npm run check` (TypeScript estricto + tests offline) y CI de GitHub Actions en verde.
 - **Artefactos listos:** capturas reales de la página de demo (`docs/screenshots/demo-desktop.png`, `demo-mobile.png`) tomadas con dos pedidos creados por el simulador; diagrama de arquitectura (`docs/architecture.png`, `docs/architecture.svg`); borrador de respuestas y guion de video en `docs/devpost-submission.md`.
@@ -22,7 +21,7 @@ El proyecto está **pausado hasta el 5 de enero de 2027** por el crédito de Twi
 - El código promocional vence el **25 de enero de 2027, 5:00 pm PT**.
 - El trial de Twilio **no** incluye Conversation Relay ni Agent Connect: hay que subir la cuenta aplicando el código.
 
-Mientras el formulario está pausado hasta el 5 de enero, todo lo que no depende de Twilio quedó terminado, probado y documentado. Pendiente del usuario en `.env`: credenciales de Twilio correctas (Account SID `AC…` y Auth Token; la página de API keys entrega un `SK…` que no sirve para la firma del webhook ni para el SMS configurado).
+Mientras el formulario está pausado hasta el 5 de enero, todo lo que no depende de Twilio quedó terminado, probado y documentado. Pendiente del usuario en `.env`: credenciales de Twilio correctas (`TWILIO_ACCOUNT_SID=AC…` y `TWILIO_AUTH_TOKEN`, rechazando `SK…` al arrancar), opcionalmente `HANDOFF_PHONE_NUMBER` para `<Dial>`, y elegir el hosting persistente sin suspensión (VPS con Docker, Render pago, Railway con `RAILWAY_RUN_UID=0`, Fly.io con `auto_stop_machines = "off"` o túnel `cloudflared` nombrado).
 
 ## Fechas clave
 
@@ -67,7 +66,7 @@ Comprobación rápida tras clonar:
 
 ```bash
 npm ci
-npm run check                          # typecheck + 81 tests offline
+npm run check                          # typecheck + 98 tests offline
 set -a && . ./.env && set +a
 npm run demo:call -- --repeat          # prueba local con Gemini real (sin Twilio)
 ```

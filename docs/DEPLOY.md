@@ -88,8 +88,11 @@ If orders fail with a permission error in the log, the mounted disk is not writa
 - [ ] `PUBLIC_BASE_URL` is `https://<host>`, the same host, with no path
 - [ ] `LLM_PROVIDER=gemini`, `LLM_API_KEY` is set and `LLM_MODEL=gemini-3.5-flash-lite`
 - [ ] `STATE_FILE` is on the persistent disk
-- [ ] `TWILIO_AUTH_TOKEN` is set, so signatures are validated
-- [ ] `TWILIO_ACCOUNT_SID` and `TWILIO_FROM_NUMBER` are set, if you want real SMS
+- [ ] `TWILIO_ACCOUNT_SID` starts with `AC…` (never an API Key `SK…`, which breaks webhook signatures and SMS and is rejected on startup)
+- [ ] `TWILIO_AUTH_TOKEN` is the main Auth Token, so signatures are validated on `/twiml`, `/twiml/handoff` and `/ws`
+- [ ] `TWILIO_FROM_NUMBER` is set, if you want real SMS
+- [ ] `HANDOFF_PHONE_NUMBER` is set in E.164 format (e.g. `+584141234567`), if you want `transfer_to_human` to `<Dial>` the shop
+- [ ] Rate limits and usage caps (`MAX_CONCURRENT_CALLS`, `MAX_CALLS_PER_HOUR`, `MAX_CALLS_PER_DAY`, `MAX_CALLS_PER_CALLER_PER_HOUR`, `MAX_CALL_DURATION_SECONDS`, `MAX_TURNS_PER_CALL`, `MAX_SMS_PER_DAY`, `API_RATE_LIMIT_PER_MINUTE`) are tuned for your balance
 - [ ] `DEMO_PHONE_NUMBER` and `BUSINESS_NAME` are set for the demo page
 - [ ] secrets are in the host's secret store or `.env.production`, never in git or the image
 
@@ -108,7 +111,7 @@ These dates come from the [official rules](https://twilio.devpost.com/rules). Al
 | January 25, 2027, 5:00 pm | The code expires and submissions close |
 | February 4 to 16, 2027 | Judging. The number must keep working until February 16, 5:00 pm |
 
-**The code expires before judging starts.** Add your own balance to the account so the number stays active and can answer calls through February 16.
+**The code expires before judging starts.** Add your own balance to the account so the number stays active and can answer calls through February 16. The built-in rate limits and usage caps help protect that balance across the entire judging window.
 
 ### Conversation Relay onboarding
 
@@ -130,15 +133,24 @@ In the legacy console, use **Active Numbers > Voice Configuration > A call comes
 
 ### Handoff to a person
 
-When a caller asks for a person, the agent says it is transferring them and sends Twilio an `end` message with the call ID, session ID and reason. **It does not dial anyone yet.** Twilio passes that data to the [`action` URL of `<Connect>`](https://www.twilio.com/docs/voice/twiml/connect/conversationrelay#connect-action-url-callback), and BodegaVoz does not set one, so the call ends there. A real transfer needs an `action` endpoint that returns `<Dial>` with the shop's number.
+When a caller asks for a person, the agent says a short goodbye line and sends Twilio an `end` message with `handoffData` (`callSid`, `sessionId`, `reason`).
 
-## 7. Security
+- **With `HANDOFF_PHONE_NUMBER` set** (E.164, e.g. `+584141234567`): `POST /twiml` adds `action="https://<host>/twiml/handoff"` (or `/twiml/handoff`) on `<Connect>`. When Conversation Relay ends, Twilio posts to [`POST /twiml/handoff`](https://www.twilio.com/docs/voice/twiml/connect/conversationrelay#connect-action-url-callback). The server validates the Twilio signature and returns `<Dial>` to `HANDOFF_PHONE_NUMBER` **only** when `HandoffData` came from `transfer_to_human`. Normal disconnects or limit-ended calls receive `<Hangup/>` so the shop phone never rings by mistake.
+- **Without `HANDOFF_PHONE_NUMBER`:** `<Connect>` has no `action` attribute and the call ends cleanly after the goodbye line.
 
-- **Always set `TWILIO_AUTH_TOKEN` on a public server.** `/twiml` and `/ws` then reject requests without a valid Twilio signature, with 403 and 401. Without it, anyone can open a call as another customer.
+## 7. Security and usage caps
+
+- **Always set `TWILIO_AUTH_TOKEN` on a public server.** `/twiml`, `/twiml/handoff` and `/ws` then reject requests without a valid Twilio signature, with 403 and 401. Without it, anyone can open a call as another customer.
+- **Use `TWILIO_ACCOUNT_SID` (`AC…`) and the main Auth Token — never an API Key (`SK…`).** Startup rejects non-`AC` SIDs because an API key breaks webhook signature validation and SMS.
 - **URLs must match exactly.** The signature covers the URL. `PUBLIC_WSS_URL` must be the exact URL Twilio connects to, including `/ws`, and `PUBLIC_BASE_URL` must match the webhook host.
 - **If the auth token changes,** update it and restart, or every call will be rejected.
 - **The demo page and `/api/orders` are public.** They show customer names and the last four digits of phones, never addresses. Use test data and tell demo callers.
-- **Limit spending** with a low account balance and a usage trigger in Twilio. The app has no rate limit.
+- **Built-in rate limits and usage caps** protect both Twilio balance (especially during Feb 4–16 judging on own funds) and Gemini's free-tier quota:
+  - Calls: `MAX_CONCURRENT_CALLS` (default 3), `MAX_CALLS_PER_HOUR` (20), `MAX_CALLS_PER_DAY` (60), `MAX_CALLS_PER_CALLER_PER_HOUR` (10). Excess calls receive a polite `<Say><Hangup/></Say>` TwiML without opening Conversation Relay (and `/ws` rejects excess concurrency with 429).
+  - Per-call guardrails: `MAX_CALL_DURATION_SECONDS` (300 s) and `MAX_TURNS_PER_CALL` (30 turns) end runaway calls politely with empty `handoffData` (never triggering `<Dial>`).
+  - SMS: `MAX_SMS_PER_DAY` (30) caps real Twilio SMS while still saving orders.
+  - Public API: `API_RATE_LIMIT_PER_MINUTE` (120 req/min per IP on `/api/*`, returning 429 + `Retry-After`; `/health` is exempt).
+  - Pair these with a low account balance and a usage trigger in Twilio as defense in depth (in-memory counters reset on process restart).
 
 ## 8. Check the deployment
 
@@ -148,29 +160,33 @@ curl https://<host>/health
 
 curl -o /dev/null -w '%{http_code}\n' -X POST https://<host>/twiml
 # 403: signature validation is on. 200 means TWILIO_AUTH_TOKEN is missing.
+
+curl -o /dev/null -w '%{http_code}\n' -X POST https://<host>/twiml/handoff
+# 403: signature validation is also on for the handoff action callback.
 ```
 
 `GET /health` reports that the process is running and how many calls are active. The Docker image runs it every 30 seconds. It does not check Twilio, the model or the disk.
 
 | Symptom | Likely cause |
 |---|---|
-| Container exits at once | Invalid setting, or `LLM_API_KEY` missing; see `docker logs` |
+| Container exits at once | Invalid setting (e.g. `SK…` instead of `AC…` in `TWILIO_ACCOUNT_SID`), or `LLM_API_KEY` missing; see `docker logs` |
 | 500 on `/twiml` | `PUBLIC_WSS_URL` is missing or does not start with `wss://` |
 | 403 in Twilio's error log | `PUBLIC_BASE_URL` differs from the webhook host, or the token is wrong |
 | Call connects, then drops | `PUBLIC_WSS_URL` is wrong or lacks `/ws`, or the addendum is not accepted |
+| Call hears "la línea está ocupada" | One of the call caps (`MAX_CONCURRENT_CALLS`, `MAX_CALLS_PER_HOUR`, `MAX_CALLS_PER_DAY`, `MAX_CALLS_PER_CALLER_PER_HOUR`) was reached |
 | Agent apologises on every turn | Wrong model key or name, or the model quota is used up |
 | Orders disappear after a deploy | `STATE_FILE` is not on the persistent disk |
 
 ## 9. Demo checklist
 
-- [ ] `/health` is OK and an unsigned `/twiml` request returns 403
+- [ ] `/health` is OK and unsigned `/twiml` and `/twiml/handoff` requests return 403
 - [ ] The demo page shows the right number
-- [ ] A new caller completes an order, and it appears on the page
+- [ ] A new caller completes an order (after explicit confirmation of the read-back summary), and it appears on the page
 - [ ] The SMS arrives, or the page shows it as simulated
 - [ ] The same phone calls again, is greeted by name and repeats the order
 - [ ] Interrupting the agent stops it
 - [ ] "Can we speak English?" changes both the voice and the recognition, and Spanish works again afterwards
-- [ ] "Quiero hablar con una persona": the whole goodbye line is heard before the call ends
+- [ ] "Quiero hablar con una persona": the goodbye line is heard and Twilio dials `HANDOFF_PHONE_NUMBER` (or hangs up cleanly if unset)
 - [ ] Orders are still there after a restart
 - [ ] Test data is reset before recording or judging
-- [ ] The Twilio balance and model quota cover the calls through February 16
+- [ ] The Twilio balance, rate limits and model quota cover the calls through February 16

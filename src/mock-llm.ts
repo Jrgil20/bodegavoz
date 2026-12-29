@@ -122,6 +122,9 @@ interface ToolOutput {
   products?: { name: string; priceUsd: number; available: number }[];
   suggestions?: { name: string }[];
   unavailable?: { name: string }[];
+  confirmationToken?: string;
+  customerName?: string;
+  deliveryAddress?: string;
   orderId?: string;
   status?: string;
   language?: Language;
@@ -178,8 +181,8 @@ function afterUser(messages: ChatMessage[]): Step {
   if (pending === "askName") return answerTo(messages, "askAddress") ? [["get_cart", {}]] : phrases.askAddress;
   if (pending === "askAddress") return [["get_cart", {}]];
   if (pending === "askConfirm" && yes) {
-    const { name, address } = customerData(messages);
-    return [["confirm_order", { customer_name: name, delivery_address: address }]];
+    const token = lastConfirmationToken(messages);
+    return [["confirm_order", { confirmation_token: token ?? "", customer_confirmed: true }]];
   }
   const suggested = heard.offered.exec(asked)?.[1];
   if (suggested && yes) return [["add_to_cart", { name: suggested, quantity: 1 }]];
@@ -240,8 +243,12 @@ function afterTools(messages: ChatMessage[], turn: ChatMessage[]): Step {
       const { name, address } = customerData(messages);
       if (!name) return phrases.askName;
       if (!address) return phrases.askAddress;
-      return `${phrases.summary(describe(last.items), money(last.totalUsd), name, address)} ${phrases.askConfirm}`;
+      return [["prepare_order", { customer_name: name, delivery_address: address }]];
     }
+    case "prepare_order":
+      return last.ok
+        ? `${phrases.summary(describe(last.items ?? []), money(last.totalUsd), last.customerName ?? "", last.deliveryAddress ?? "")} ${phrases.askConfirm}`
+        : errors;
     case "confirm_order":
       return last.ok ? phrases.created(last.orderId ?? "", money(last.totalUsd)) : errors;
     case "get_order_status":
@@ -255,6 +262,10 @@ function afterTools(messages: ChatMessage[], turn: ChatMessage[]): Step {
 
 function toolOutput(message: ChatMessage): ToolOutput[] {
   return message.role === "tool" ? [JSON.parse(message.content) as ToolOutput] : [];
+}
+
+function lastConfirmationToken(messages: ChatMessage[]): string | undefined {
+  return messages.flatMap(toolOutput).findLast(({ ok, confirmationToken }) => ok && confirmationToken)?.confirmationToken;
 }
 
 /** Set by the last successful set_language; only that tool returns a language. */
