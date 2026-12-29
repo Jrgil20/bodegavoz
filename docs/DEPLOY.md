@@ -95,13 +95,15 @@ If orders fail with a permission error in the log, the mounted disk is not writa
 
 ## 6. Twilio
 
+> **Status: paused until January 5, 2027.** The $25 credit request form is paused for the holidays (December 23 to January 4). It reopens on January 4 and this project requests the code on January 5.
+
 ### Credit and dates
 
 These dates come from the [official rules](https://twilio.devpost.com/rules). All times are Pacific.
 
 | Date | What happens |
 |---|---|
-| Until January 4, 2027 | Holiday pause: $25 credit requests are not processed |
+| Until January 4, 2027 | Holiday pause: $25 credit requests are not processed (reopen January 4; request on January 5) |
 | January 22, 2027, 12:00 pm | Last moment to request the code. Allow three business days; codes are limited |
 | January 25, 2027, 5:00 pm | The code expires and submissions close |
 | February 4 to 16, 2027 | Judging. The number must keep working until February 16, 5:00 pm |

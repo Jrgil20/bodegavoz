@@ -132,7 +132,7 @@ As of December 2026 the free tier allows about 15 requests per minute and 500 pe
 
 ## Twilio Conversation Relay setup
 
-1. **Get an account that can use Conversation Relay.** It is [not available on trial accounts](https://twilio.devpost.com/rules). Registered hackathon entrants can request one $25 promo code by January 22, 2027, 12:00 pm PT, and apply it when upgrading. Codes are first come, first served, are not processed from December 23 to January 4, and expire on January 25, 2027.
+1. **Get an account that can use Conversation Relay.** It is [not available on trial accounts](https://twilio.devpost.com/rules). Registered hackathon entrants can request one $25 promo code by January 22, 2027, 12:00 pm PT, and apply it when upgrading. Codes are first come, first served, are not processed from December 23 to January 4 (requests resume January 4; this project requests its code on January 5), and expire on January 25, 2027.
 2. **Accept the AI/ML addendum.** In the Twilio Console, open **Communications > Voice > Settings > Privacy & Security**, accept the *Predictive and Generative AI/ML Features Addendum* and save. In the legacy console it is under **Voice > Settings > General** ([onboarding guide](https://www.twilio.com/docs/voice/conversationrelay/onboarding)).
 3. **Buy a phone number** with voice, and with SMS if you want real summaries.
 4. **Open a tunnel** to your machine and note the host it prints:

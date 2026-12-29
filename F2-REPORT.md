@@ -162,6 +162,6 @@ Test containers and volumes were removed; the image remains.
 1. **Real transfer:** add an `action` URL to `<Connect>` that returns `<Dial>` with the shop's number. Until then the agent says it is transferring the caller and the call ends.
 2. **Real call:** confirm that Twilio accepts the `<Language>` settings, that both voices and the switch work, and that the transfer line is heard in full before `end` closes the session.
 3. **Real model:** check that Gemini calls both tools at the right moment.
-4. **Twilio credit:** requests are paused until January 4, 2027. Request the code by January 22, 12:00 pm PT; it [expires on January 25](https://twilio.devpost.com/rules). Judging runs until February 16, so the number needs its own balance.
+4. **Twilio credit:** requests are paused until January 4, 2027 (reopen January 4; request on January 5). Request the code by January 22, 12:00 pm PT; it [expires on January 25](https://twilio.devpost.com/rules). Judging runs until February 16, so the number needs its own balance.
 5. **Public host:** none chosen, and none of the hosts in `docs/DEPLOY.md` has been tested.
 6. **CI:** has not run on these changes, because nothing was pushed.
