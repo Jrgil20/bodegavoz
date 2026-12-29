@@ -8,7 +8,7 @@ import { maskPhone, normalizePhone } from "./phone.ts";
 import { buildSystemPrompt } from "./prompt.ts";
 import type { SmsResult } from "./sms.ts";
 import type { Order, Store } from "./store.ts";
-import { OrderTools } from "./tools.ts";
+import { OrderTools, toLanguage } from "./tools.ts";
 
 const incomingSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("setup"), sessionId: z.string(), callSid: z.string(), from: z.string().optional() }),
@@ -21,6 +21,12 @@ const incomingSchema = z.discriminatedUnion("type", [
 type Incoming = z.infer<typeof incomingSchema>;
 type Setup = Extract<Incoming, { type: "setup" }>;
 
+/** Twilio rejects unknown fields, so these are the exact shapes. */
+type Outgoing =
+  | { type: "text"; token: string; last: boolean }
+  | { type: "language"; ttsLanguage: string; transcriptionLanguage: string }
+  | { type: "end"; handoffData: string };
+
 export interface RelayDependencies {
   catalog: Catalog;
   store: Store;
@@ -28,6 +34,8 @@ export interface RelayDependencies {
   sendSms: (to: string, order: Order) => Promise<SmsResult>;
   log: Logger;
   welcomeGreeting: string;
+  /** Configured VOICE_LANGUAGE, the one the call starts in. */
+  voiceLanguage: string;
   minOrderUsd: number;
 }
 
@@ -76,9 +84,10 @@ export class Relay {
 
 class Call {
   readonly #socket: WebSocket;
-  readonly #ids: LogFields;
+  readonly #ids: { callSid: string; sessionId: string };
   readonly #logger: Logger;
   readonly #agent: AgentSession;
+  #ended = false;
 
   constructor(socket: WebSocket, setup: Setup, deps: RelayDependencies) {
     this.#socket = socket;
@@ -102,6 +111,11 @@ class Call {
         phone,
         sendSms: deps.sendSms,
         minOrderUsd: deps.minOrderUsd,
+        language: toLanguage(deps.voiceLanguage),
+        onLanguageChanged: (language) => {
+          this.#send({ type: "language", ttsLanguage: language, transcriptionLanguage: language });
+          this.log("language", { language });
+        },
         onOrderCreated: (order, sms) =>
           this.log("order_created", {
             orderId: order.id,
@@ -123,7 +137,7 @@ class Call {
   handle(message: Exclude<Incoming, Setup>): void {
     switch (message.type) {
       case "prompt":
-        if (message.last === true && message.voicePrompt.trim()) void this.#answer(message.voicePrompt.trim());
+        if (!this.#ended && message.last === true && message.voicePrompt.trim()) void this.#answer(message.voicePrompt.trim());
         break;
       case "interrupt":
         this.#agent.interrupt(message.utteranceUntilInterrupt);
@@ -152,16 +166,27 @@ class Call {
 
     const outcome = await this.#agent.respond(text, (token) => {
       firstTokenMs ??= elapsed();
-      this.#send(token, false);
+      this.#send({ type: "text", token, last: false });
     });
-    if (outcome.status !== "aborted") this.#send("", true);
+    if (outcome.status !== "aborted") this.#send({ type: "text", token: "", last: true });
     if (outcome.status === "failed") this.log("error", { error: errorText(outcome.error) });
+    if (outcome.status === "handoff") this.#handOff(outcome.reason);
     this.log("turn_end", { status: outcome.status, firstTokenMs, durationMs: elapsed() });
   }
 
-  #send(token: string, last: boolean): void {
-    if (this.#socket.readyState !== WebSocket.OPEN) return;
-    this.#socket.send(JSON.stringify({ type: "text", token, last }));
+  /** Returns the call to Twilio, which closes the socket. Nothing may be sent afterwards. */
+  #handOff(reason: string): void {
+    this.#send({ type: "end", handoffData: JSON.stringify({ ...this.#ids, reason }) });
+    this.#ended = true;
+    // Stops a prompt that was already waiting for this turn.
+    this.#agent.interrupt();
+    // The reason is left out because it could contain personal data.
+    this.log("handoff");
+  }
+
+  #send(message: Outgoing): void {
+    if (this.#ended || this.#socket.readyState !== WebSocket.OPEN) return;
+    this.#socket.send(JSON.stringify(message));
   }
 }
 

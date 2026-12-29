@@ -44,11 +44,11 @@ Cada feature agrupa uno o más requisitos funcionales. Cada RF aparece aquí exa
 - **Requisitos asociados:** RF-014, RF-015
 - **Verificación:** `GET /` y `GET /api/orders`; prueba de integración WebSocket en modo mock creando un pedido; CI verde.
 
-## F-08 — Extras opcionales
-- **Descripción:** Mínimo de orden de 10 USD, transferencia a humano y atención en inglés.
-- **Corte del MVP:** incluida parcialmente (solo si el tiempo alcanza; no bloquea el envío)
+## F-08 — Extras implementados
+- **Descripción:** Mínimo de orden configurable (`MIN_ORDER_USD`), transferencia a humano (handoff) y cambio de idioma español/inglés en la llamada.
+- **Corte del MVP:** incluida. Nota: el handoff envía `end` con `handoffData` y cierra la llamada; conectar a un humano real con `<Connect action>` queda como seguimiento.
 - **Requisitos asociados:** RF-016, RF-017, RF-018
-- **Verificación:** pruebas unitarias de cada extra si se implementa.
+- **Verificación:** pruebas unitarias y de relay en `test/tools.test.ts`, `test/relay.test.ts` y `test/agent.test.ts`; `npm run check` en verde (81 tests).
 
 ## F-09 — Fuera del MVP
 - **Descripción:** Pagos/deudas y red multi-bodega/multi-proveedor.
@@ -74,8 +74,8 @@ Cada feature agrupa uno o más requisitos funcionales. Cada RF aparece aquí exa
 | RF-013 | F-06 | Sí |
 | RF-014 | F-07 | Sí |
 | RF-015 | F-07 | Sí |
-| RF-016 | F-08 | No (Could) |
-| RF-017 | F-08 | No (Could) |
-| RF-018 | F-08 | No (Could) |
+| RF-016 | F-08 | Sí |
+| RF-017 | F-08 | Sí (handoff cierra la llamada; transferencia real pendiente) |
+| RF-018 | F-08 | Sí |
 | RF-019 | F-09 | No (Won't) |
 | RF-020 | F-09 | No (Won't) |

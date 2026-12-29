@@ -162,7 +162,7 @@ Cada requisito es verificable, tiene prioridad MoSCoW y pertenece a exactamente 
 - **Criterios de aceptación:**
   1. Un pedido por debajo del mínimo se rechaza con el monto faltante.
   2. Al superar el mínimo se confirma normalmente.
-- **Estado:** Propuesto
+- **Estado:** Confirmado
 
 ### RF-017 — Transferencia a humano / handoff
 - **Requisito:** El sistema debe terminar la sesión con `handoffData` en español cuando el cliente pida hablar con una persona.
@@ -171,7 +171,7 @@ Cada requisito es verificable, tiene prioridad MoSCoW y pertenece a exactamente 
 - **Feature:** F-08
 - **Criterios de aceptación:**
   1. El agente emite el mensaje `end` con el motivo.
-- **Estado:** Propuesto
+- **Estado:** Confirmado
 
 ### RF-018 — Cambio de idioma en la llamada
 - **Requisito:** El sistema debe permitir atender en inglés cuando el cliente lo pida.
@@ -180,7 +180,7 @@ Cada requisito es verificable, tiene prioridad MoSCoW y pertenece a exactamente 
 - **Feature:** F-08
 - **Criterios de aceptación:**
   1. El agente continúa la conversación en inglés tras la solicitud.
-- **Estado:** Propuesto
+- **Estado:** Confirmado
 
 ### RF-019 — Pagos y deudas del pedido
 - **Requisito:** El sistema debe registrar pagos, deudas y fiado de los pedidos.

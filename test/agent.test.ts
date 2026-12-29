@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { AgentSession, MAX_TOOL_ITERATIONS } from "../src/agent.ts";
 import { buildSystemPrompt } from "../src/prompt.ts";
-import { calls, createFixture, gated, PHONE, says, ScriptedModel } from "./helpers.ts";
+import { batch, calls, createFixture, gated, PHONE, says, ScriptedModel } from "./helpers.ts";
 
 function createAgent(t: TestContext, model: ScriptedModel) {
   const { tools } = createFixture(t);
@@ -122,4 +122,77 @@ test("el prompt del sistema exige confirmación e incluye al cliente recurrente"
   const known = buildSystemPrompt({ ...base, customer: store.getCustomer(PHONE), lastOrder });
   assert.match(known, /Nombre del cliente: María/);
   assert.match(known, /2 de Arroz blanco/);
+});
+
+test("la transferencia termina el turno sin otra petición al modelo ni más herramientas", async (t) => {
+  const { store, tools: create } = createFixture(t);
+  const tools = create();
+  const model = new ScriptedModel(
+    batch("Te transfiero.", ["add_to_cart", { name: "arroz", quantity: 1 }], ["transfer_to_human", { reason: "Reclamo" }], [
+      "confirm_order",
+      { customer_name: "Ana", delivery_address: "Calle 1" },
+    ]),
+  );
+  const agent = new AgentSession({ model, tools, systemPrompt: "Reglas" });
+  const spoken: string[] = [];
+  assert.deepEqual(await agent.respond("Un humano", (token) => spoken.push(token)), { status: "handoff", reason: "Reclamo" });
+
+  assert.equal(spoken.join(""), "Te transfiero.");
+  assert.equal(model.requests.length, 1);
+  assert.deepEqual(store.listOrders(), []);
+  const results = agent.history.flatMap((message) => (message.role === "tool" ? [JSON.parse(message.content)] : []));
+  assert.deepEqual(results.map(({ ok }) => ok), [true, true, false]);
+  assert.match(results[2].error, /transfiriendo/);
+});
+
+test("una transferencia silenciosa dice una frase breve en el idioma activo", async (t) => {
+  const spanish = createAgent(t, new ScriptedModel(calls("transfer_to_human")));
+  assert.equal((await spanish.respond("Un humano")).status, "handoff");
+  assert.equal(spanish.spoken.join(""), "Un momento, te estoy transfiriendo.");
+
+  const english = createAgent(t, new ScriptedModel(batch("", ["set_language", { language: "en-US" }], ["transfer_to_human"])));
+  assert.equal((await english.respond("A human")).status, "handoff");
+  assert.equal(english.spoken.join(""), "One moment, I'm transferring you.");
+});
+
+test("una transferencia con datos inválidos vuelve al modelo", async (t) => {
+  const model = new ScriptedModel(calls("transfer_to_human", { reason: "x".repeat(201) }), says("¿Me lo repites?"));
+  const { spoken, respond } = createAgent(t, model);
+  assert.deepEqual(await respond("Un humano"), { status: "completed" });
+  assert.equal(model.requests.length, 2);
+  assert.equal(spoken.join(""), "¿Me lo repites?");
+});
+
+test("una transferencia ya ejecutada se informa aunque el turno se interrumpa", async (t) => {
+  const tools = createFixture(t).tools();
+  const agent: AgentSession = new AgentSession({
+    model: new ScriptedModel(calls("transfer_to_human", { reason: "Reclamo" })),
+    tools,
+    systemPrompt: "Reglas",
+    onToolCall: () => agent.interrupt(),
+  });
+  const spoken: string[] = [];
+  assert.deepEqual(await agent.respond("Un humano", (token) => spoken.push(token)), { status: "handoff", reason: "Reclamo" });
+  assert.deepEqual(spoken, []);
+});
+
+test("las disculpas siguen el idioma activo", async (t) => {
+  const english = calls("set_language", { language: "en-US" });
+  const silent = createAgent(t, new ScriptedModel(english, says()));
+  await silent.respond("English");
+  assert.match(silent.spoken.join(""), /^Sorry, I couldn't complete/);
+
+  const failing = createAgent(t, new ScriptedModel(english, async function* () { throw new Error("503"); }));
+  assert.equal((await failing.respond("English")).status, "failed");
+  assert.match(failing.spoken.join(""), /^Sorry, I had a technical problem/);
+});
+
+test("el prompt del sistema explica el cambio de idioma y la transferencia", () => {
+  const prompt = buildSystemPrompt({ customer: undefined, lastOrder: undefined, phoneVisible: true, welcomeGreeting: "Hola", minOrderUsd: 0 });
+  assert.match(prompt, /en español salvo que el cliente pida inglés/);
+  assert.match(prompt, /set_language con en-US antes de decir nada/);
+  assert.match(prompt, /set_language con es-MX/);
+  assert.match(prompt, /errores en español: comunícalos siempre en el idioma activo/);
+  assert.match(prompt, /transfer_to_human en esa misma respuesta/);
+  assert.match(prompt, /No prometas/);
 });

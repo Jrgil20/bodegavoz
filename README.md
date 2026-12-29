@@ -18,7 +18,7 @@ flowchart LR
   subgraph app["BodegaVoz: one Node.js process"]
     http["Express<br/>TwiML, API, demo page"]
     relay["Relay<br/>one session per call"] <--> agent["Agent loop<br/>max 5 tool rounds"]
-    agent <--> tools["Order tools<br/>catalog, cart, order, status"]
+    agent <--> tools["Tools<br/>catalog, cart, order, status,<br/>handoff, language"]
     tools <--> store[("JSON store<br/>customers, orders, stock")]
     http --> store
   end
@@ -49,6 +49,30 @@ Twilio handles the audio. The app receives text, streams tokens back as the mode
 | Live demo page | RF-014 | Should |
 | Full offline mode | RF-015 | Should |
 | Optional minimum order (`MIN_ORDER_USD`) | RF-016 | Could |
+| Hands off when the caller asks for a person | RF-017 | Could |
+| Switches between Spanish and English during the call | RF-018 | Could |
+
+All of these are implemented. RF-016 is off by default, and RF-017 ends the AI session but [does not dial a person yet](#handoff-and-language).
+
+## Screenshots
+
+| Desktop | Mobile |
+|---|---|
+| [![Demo page on a desktop screen, with two live orders](docs/screenshots/demo-desktop.png)](docs/screenshots/demo-desktop.png) | [<img src="docs/screenshots/demo-mobile.png" alt="Demo page on a phone screen" width="260">](docs/screenshots/demo-mobile.png) |
+
+## Handoff and language
+
+The model controls both through tools, and the relay turns them into Conversation Relay messages:
+
+| Tool | The caller says | Sent to Twilio |
+|---|---|---|
+| `transfer_to_human({ reason? })` | "Quiero hablar con una persona" | `{"type":"end","handoffData":"{\"callSid\":…,\"sessionId\":…,\"reason\":…}"}` |
+| `set_language({ language })` | "Can we speak English?", "en español" | `{"type":"language","ttsLanguage":"en-US","transcriptionLanguage":"en-US"}` |
+
+- **Handoff:** the agent says one short line, sends `end` and goes silent. Twilio passes `handoffData` to the `action` URL of `<Connect>`. BodegaVoz does not set one yet, so the call ends instead of ringing a person.
+- **Language:** `es-MX` and `en-US`, for both voice and speech recognition. The choice lasts for the rest of the call. The welcome greeting and the SMS stay in Spanish, and so do product names in the catalog.
+
+Both also work offline with `LLM_PROVIDER=mock`.
 
 ## Quickstart
 
@@ -67,7 +91,7 @@ npm run dev           # server and demo page at http://localhost:3000
 
 ## Configuration
 
-Copy [`.env.example`](.env.example) to `.env`. Everything is optional for local use.
+Copy [`.env.example`](.env.example) to `.env`. Everything is optional for local use. For a server, start from [`.env.production.example`](.env.production.example).
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -76,7 +100,7 @@ Copy [`.env.example`](.env.example) to `.env`. Everything is optional for local 
 | `PUBLIC_BASE_URL` | from request headers | Public `https://<host>`, used to validate Twilio signatures |
 | `BUSINESS_NAME` | `BodegaVoz` | Shop name on the demo page |
 | `DEMO_PHONE_NUMBER` | none | Number to call, shown on the demo page |
-| `VOICE_LANGUAGE` | `es-MX` | Speech language |
+| `VOICE_LANGUAGE` | `es-MX` | Speech language at the start of the call. Keep it Spanish: the agent's instructions start in Spanish |
 | `TTS_PROVIDER`, `TTS_VOICE` | `Amazon`, `Mia-Neural` | Agent voice |
 | `TRANSCRIPTION_PROVIDER` | `Deepgram` | Speech recognition |
 | `WELCOME_GREETING` | Spanish greeting | First sentence, spoken by Twilio |
@@ -142,7 +166,14 @@ For real SMS, also set `TWILIO_ACCOUNT_SID` and `TWILIO_FROM_NUMBER`, and enable
 
 ## Public demo deployment
 
-The app is one Node process: build with `npm ci`, start with `npm start`, check health at `GET /health`. The host must support WebSockets and HTTPS.
+**[docs/DEPLOY.md](docs/DEPLOY.md) is the full guide**: Docker, persistent disk, tunnels, hosts, Twilio setup, security and a demo checklist. To try the image without keys:
+
+```bash
+docker build -t bodegavoz .
+docker run --rm -p 3000:3000 -e LLM_PROVIDER=mock bodegavoz
+```
+
+Without Docker, install with `npm ci` and start with `npm start`. Check health at `GET /health`. The host must support WebSockets and HTTPS.
 
 - **Run one instance.** Only one process may use a state file.
 - **Keep the state file on a persistent disk**, or orders and customer memory are lost on restart.
@@ -175,24 +206,23 @@ public/             Demo page, no build step
 scripts/            Call simulator
 test/               Offline tests (node:test)
 data/catalog.json   Seed catalog
-docs/               Inception documents, in Spanish
+docs/               Deployment guide, screenshots, and inception documents in Spanish
 ```
 
 ## Limitations and roadmap
 
-- Not yet tested with a real call or a real Gemini key; latency is not measured.
+- Not yet tested with a real call or a real Gemini key; latency is not measured, and neither the handoff nor the language switch has been heard on a phone.
 - Spoken confirmation before saving an order is required by the prompt, not enforced in code.
 - One shop and one server process. Prices are demo data, and orders stay as "Por confirmar" because there is no back office yet.
 
-Next, from the *Could* list:
+Next:
 
-- **RF-016, minimum order:** implemented but off by default. Next: tune it with real orders.
-- **RF-017, human handoff:** end the session with context when the caller asks for a person.
-- **RF-018, English on request:** switch language during the call.
+- **Complete the handoff:** add a `<Connect>` action that dials the shop.
+- **Minimum order:** tune it with real orders.
 
 ## Documentation
 
-The inception documents are in Spanish: [vision](docs/00-vision.md), [scope](docs/01-alcance.md), [functional requirements](docs/02-requisitos-funcionales.md), [non-functional requirements](docs/03-requisitos-no-funcionales.md), [features](docs/04-features.md) and [stack](docs/05-stack-sugerido.md). Build reports: [F0](F0-REPORT.md) and [F1](F1-REPORT.md).
+The inception documents are in Spanish: [vision](docs/00-vision.md), [scope](docs/01-alcance.md), [functional requirements](docs/02-requisitos-funcionales.md), [non-functional requirements](docs/03-requisitos-no-funcionales.md), [features](docs/04-features.md) and [stack](docs/05-stack-sugerido.md). To deploy, see [docs/DEPLOY.md](docs/DEPLOY.md). Build reports: [F0](F0-REPORT.md), [F1](F1-REPORT.md) and [F2](F2-REPORT.md).
 
 ## License
 

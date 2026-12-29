@@ -33,6 +33,12 @@ const REPEAT_CALL = ["Hola", "Sí, quiero repetir mi último pedido", "Eso es to
 
 type PublicOrder = Pick<Order, "id" | "customerName" | "customerPhone" | "items" | "totalUsd" | "status" | "smsStatus">;
 
+interface RelayMessage {
+  type: string;
+  token?: string;
+  last?: boolean;
+}
+
 /** Plays a whole call and returns what the agent said in each turn. */
 async function playCall(port: number, callSid: string, greeting: string, lines: string[]): Promise<string[]> {
   const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
@@ -53,6 +59,12 @@ async function playCall(port: number, callSid: string, greeting: string, lines: 
   );
   console.log(`Agente:  ${greeting}`);
 
+  // Kept for the whole call: "end" can arrive right after a reply, when nobody is reading.
+  let ended = false;
+  socket.on("message", (data) => {
+    if ((JSON.parse(data.toString()) as RelayMessage).type === "end") ended = true;
+  });
+
   const replies: string[] = [];
   try {
     for (const line of lines) {
@@ -60,6 +72,10 @@ async function playCall(port: number, callSid: string, greeting: string, lines: 
       const reply = readReply(socket);
       socket.send(JSON.stringify({ type: "prompt", voicePrompt: line, lang: "es-MX", last: true }));
       replies.push(await reply);
+      if (ended) {
+        console.log("\n[El agente transfirió la llamada a una persona]");
+        break;
+      }
     }
   } finally {
     socket.close();
@@ -67,7 +83,7 @@ async function playCall(port: number, callSid: string, greeting: string, lines: 
   return replies;
 }
 
-/** Prints each token as it arrives and resolves with the full reply at last:true. */
+/** Prints each token as it arrives and resolves with the full reply at last:true or when the agent ends the call. */
 function readReply(socket: WebSocket): Promise<string> {
   return new Promise((resolve, reject) => {
     let text = "";
@@ -78,11 +94,11 @@ function readReply(socket: WebSocket): Promise<string> {
       settle();
     };
     const onMessage = (data: WebSocket.RawData) => {
-      const { token, last } = JSON.parse(data.toString()) as { token: string; last: boolean };
+      const { type, token = "", last = false } = JSON.parse(data.toString()) as RelayMessage;
       if (!text && token) process.stdout.write("Agente:  ");
       text += token;
       process.stdout.write(token);
-      if (!last) return;
+      if (!last && type !== "end") return;
       process.stdout.write("\n");
       finish(() => resolve(text));
     };

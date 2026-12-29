@@ -81,6 +81,16 @@ export const calls = (name: string, args: object = {}): Script =>
     yield { type: "tool_calls", calls: [{ id: crypto.randomUUID(), name, arguments: JSON.stringify(args) }] };
   };
 
+/** Several calls in one response, after an optional spoken line. */
+export const batch = (text: string, ...list: [name: string, args?: object][]): Script =>
+  async function* () {
+    if (text) yield { type: "text", text };
+    yield {
+      type: "tool_calls",
+      calls: list.map(([name, args = {}]) => ({ id: crypto.randomUUID(), name, arguments: JSON.stringify(args) })),
+    };
+  };
+
 /** Emits text, waits until released and then tries to keep talking, even if aborted. */
 export function gated(before: string, after: string): { script: Script; release: () => void } {
   const gate = Promise.withResolvers<void>();
@@ -115,15 +125,17 @@ export async function startTestServer(
   return { ...server, url: `http://127.0.0.1:${server.port}`, logs };
 }
 
-interface TextMessage {
+/** Any message from the server; only "text" ones carry token and last. */
+interface RelayMessage {
   type: string;
-  token: string;
-  last: boolean;
+  token?: string;
+  last?: boolean;
+  handoffData?: string;
 }
 
 /** Plays Twilio's side of the protocol. */
 export class CallClient {
-  readonly received: TextMessage[] = [];
+  readonly received: RelayMessage[] = [];
   readonly socket: WebSocket;
   #read = 0;
   #wake: () => void = () => {};
@@ -131,7 +143,7 @@ export class CallClient {
   private constructor(socket: WebSocket) {
     this.socket = socket;
     socket.on("message", (data) => {
-      this.received.push(JSON.parse(data.toString()) as TextMessage);
+      this.received.push(JSON.parse(data.toString()) as RelayMessage);
       this.#wake();
     });
   }
@@ -164,7 +176,7 @@ export class CallClient {
   }
 
   /** Next unread message. The test runner's timeout covers a missing one. */
-  async next(): Promise<TextMessage> {
+  async next(): Promise<RelayMessage> {
     while (this.#read >= this.received.length) {
       await new Promise<void>((resolve) => {
         this.#wake = resolve;
@@ -173,13 +185,13 @@ export class CallClient {
     return this.received[this.#read++]!;
   }
 
-  /** Reads a whole reply, up to last:true. */
+  /** Reads a whole reply, up to last:true or the end of the call. */
   async reply(): Promise<string> {
     let text = "";
     for (;;) {
       const message = await this.next();
-      text += message.token;
-      if (message.last) return text;
+      text += message.token ?? "";
+      if (message.last || message.type === "end") return text;
     }
   }
 

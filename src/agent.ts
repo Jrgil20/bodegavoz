@@ -1,12 +1,24 @@
 import type { ChatMessage, ChatModel, ToolCall } from "./llm.ts";
 import { SpeechStream } from "./speech.ts";
-import { type OrderTools, toolDefinitions, type ToolResult } from "./tools.ts";
+import { type Language, type OrderTools, toolDefinitions, type ToolResult } from "./tools.ts";
 
 export const MAX_TOOL_ITERATIONS = 5;
-const NO_ANSWER = "Disculpa, no pude completar eso. ¿Me lo repites de otra forma?";
-const MODEL_FAILED = "Disculpa, tuve un problema técnico. ¿Puedes repetirlo, por favor?";
+const NO_ANSWER: Record<Language, string> = {
+  "es-MX": "Disculpa, no pude completar eso. ¿Me lo repites de otra forma?",
+  "en-US": "Sorry, I couldn't complete that. Could you say it another way?",
+};
+const MODEL_FAILED: Record<Language, string> = {
+  "es-MX": "Disculpa, tuve un problema técnico. ¿Puedes repetirlo, por favor?",
+  "en-US": "Sorry, I had a technical problem. Could you repeat that, please?",
+};
+const TRANSFERRING: Record<Language, string> = {
+  "es-MX": "Un momento, te estoy transfiriendo.",
+  "en-US": "One moment, I'm transferring you.",
+};
 
-export type TurnOutcome = { status: "completed" | "aborted" } | { status: "failed"; error: unknown };
+type Handoff = { status: "handoff"; reason: string };
+
+export type TurnOutcome = { status: "completed" | "aborted" } | { status: "failed"; error: unknown } | Handoff;
 
 export interface AgentOptions {
   model: ChatModel;
@@ -88,21 +100,23 @@ export class AgentSession {
 
     let outcome: TurnOutcome = { status: "completed" };
     try {
-      await this.#converse(signal, say);
+      outcome = (await this.#converse(turn, say)) ?? outcome;
     } catch (error) {
       if (!signal.aborted) {
         outcome = { status: "failed", error };
-        say(MODEL_FAILED);
-        this.#history.push({ role: "assistant", content: MODEL_FAILED });
+        this.#sayLine(MODEL_FAILED, say);
       }
     }
     turn.settled = true;
     if (!signal.aborted) return outcome;
     this.#keepOnlyHeard(turn, turn.heard ?? turn.spoken.trim());
-    return { status: "aborted" };
+    // A handoff that already ran cannot be taken back by an interruption.
+    return outcome.status === "handoff" ? outcome : { status: "aborted" };
   }
 
-  async #converse(signal: AbortSignal, say: (text: string) => void): Promise<void> {
+  /** Returns the handoff when the model transferred the call, which ends the conversation. */
+  async #converse(turn: Turn, say: (text: string) => void): Promise<Handoff | undefined> {
+    const { signal } = turn.controller;
     for (let iteration = 0; iteration <= MAX_TOOL_ITERATIONS; iteration++) {
       const { text, calls } = await this.#generate(signal, say);
       if (signal.aborted) return;
@@ -116,19 +130,36 @@ export class AgentSession {
 
       // Tools that already started always finish, so the history matches what really happened.
       const results: ChatMessage[] = [];
+      let handoff: Handoff | undefined;
       for (const call of calls) {
-        const result: ToolResult = signal.aborted
-          ? { ok: false, error: "No se ejecutó: el cliente interrumpió." }
-          : await this.#options.tools.execute(call.name, call.arguments);
+        let result: ToolResult;
+        if (handoff) result = { ok: false, error: "No se ejecutó: la llamada se está transfiriendo." };
+        else if (signal.aborted) result = { ok: false, error: "No se ejecutó: el cliente interrumpió." };
+        else {
+          result = await this.#options.tools.execute(call.name, call.arguments);
+          if (call.name === "transfer_to_human" && result.ok) {
+            handoff = { status: "handoff", reason: String(result.reason) };
+          }
+        }
         this.#options.onToolCall?.(call, result);
         results.push({ role: "tool", toolCallId: call.id, content: JSON.stringify(result) });
       }
       this.#history.push({ role: "assistant", content: text, toolCalls: calls }, ...results);
+      if (handoff) {
+        if (!turn.spoken.trim()) this.#sayLine(TRANSFERRING, say);
+        return handoff;
+      }
       if (signal.aborted) return;
       if (text && !text.endsWith(" ")) say(" ");
     }
-    say(NO_ANSWER);
-    this.#history.push({ role: "assistant", content: NO_ANSWER });
+    this.#sayLine(NO_ANSWER, say);
+  }
+
+  /** Says a fixed line in the active language and records it. */
+  #sayLine(line: Record<Language, string>, say: (text: string) => void): void {
+    const content = line[this.#options.tools.language];
+    say(content);
+    this.#history.push({ role: "assistant", content });
   }
 
   async #generate(signal: AbortSignal, say: (text: string) => void): Promise<{ text: string; calls: ToolCall[] }> {

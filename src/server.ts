@@ -98,6 +98,7 @@ export function createServer(config: Config, overrides: ServerOverrides = {}): {
         ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
       }),
     welcomeGreeting: config.voice.welcomeGreeting,
+    voiceLanguage: config.voice.language,
     minOrderUsd: config.minOrderUsd,
   });
 

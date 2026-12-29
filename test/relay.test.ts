@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CallClient, gated, says, ScriptedModel, startTestServer } from "./helpers.ts";
+import { batch, CallClient, calls, gated, says, ScriptedModel, startTestServer } from "./helpers.ts";
 
 test("un pedido completo por voz se crea y cada respuesta cierra con last:true", async (t) => {
   const server = await startTestServer(t);
@@ -85,4 +85,120 @@ test("tolera dtmf, errores, parciales y mensajes inválidos", async (t) => {
   await call.sync();
   assert.equal(call.received.length, 0);
   assert.match(await call.say("Hola"), /Con gusto/);
+});
+
+test("al pedir una persona se despide, envía end al final y calla", async (t) => {
+  const server = await startTestServer(t);
+  const call = await CallClient.connect(server.port);
+  assert.equal(await call.say("Necesito hablar con una persona"), "Claro, te estoy transfiriendo con una persona.");
+  call.prompt("¿Hola?");
+  await call.sync();
+
+  assert.deepEqual(call.received.at(-2), { type: "text", token: "", last: true });
+  const end = call.received.at(-1)!;
+  assert.deepEqual(Object.keys(end), ["type", "handoffData"]);
+  assert.equal(end.type, "end");
+  assert.deepEqual(JSON.parse(end.handoffData!), {
+    callSid: "CA1",
+    sessionId: "VX1",
+    reason: "El cliente pidió hablar con una persona.",
+  });
+  assert.equal(call.received.filter(({ type }) => type === "end").length, 1);
+  assert.equal(call.socket.readyState, call.socket.OPEN);
+  assert.equal(server.logs.filter(({ event }) => event === "prompt").length, 1);
+});
+
+test("un prompt posterior a la transferencia no llega al modelo y el motivo no se registra", async (t) => {
+  const model = new ScriptedModel(batch("Te transfiero.", ["transfer_to_human", { reason: "Reclamo de Ana" }]), says("NUNCA"));
+  const server = await startTestServer(t, {}, { model });
+  const call = await CallClient.connect(server.port);
+  call.prompt("Un humano");
+  await call.reply();
+  call.send({ type: "interrupt", utteranceUntilInterrupt: "Te" });
+  call.prompt("¿Hola?");
+  await call.sync();
+  assert.equal(call.received.at(-1)?.type, "end");
+  assert.equal(JSON.parse(call.received.at(-1)!.handoffData!).reason, "Reclamo de Ana");
+  assert.equal(model.requests.length, 1);
+  assert.ok(server.logs.some(({ event, callSid }) => event === "handoff" && callSid === "CA1"));
+  assert.doesNotMatch(JSON.stringify(server.logs), /Reclamo|Ana/);
+});
+
+test("reconoce las formas de pedir una persona sin confundir otras frases", async (t) => {
+  const server = await startTestServer(t);
+  const ended = async (text: string) => {
+    const call = await CallClient.connect(server.port);
+    await call.say(text);
+    await call.sync();
+    call.socket.close();
+    return call.received.at(-1)?.type === "end";
+  };
+  for (const text of ["Quiero un humano", "¿Eres una persona real?", "Quiero hablar con alguien", "Pásame con una persona", "I need a human", "Can I talk to a real person?", "Let me speak to someone"]) {
+    assert.ok(await ended(text), text);
+  }
+  for (const text of ["Quiero arroz para 4 personas", "Es para una persona", "Hola", "Quiero dos harina de maíz"]) {
+    assert.ok(!(await ended(text)), text);
+  }
+});
+
+test("el mensaje language sale antes de las palabras en el idioma nuevo", async (t) => {
+  const server = await startTestServer(t);
+  const call = await CallClient.connect(server.port);
+  assert.equal(await call.say("¿Hablas inglés?"), "Sure, let's continue in English. What would you like to order?");
+  assert.deepEqual(call.received[0], { type: "language", ttsLanguage: "en-US", transcriptionLanguage: "en-US" });
+  assert.equal(call.received.filter(({ type }) => type === "language").length, 1);
+  assert.ok(server.logs.some(({ event, language }) => event === "language" && language === "en-US"));
+
+  const before = call.received.length;
+  assert.equal(await call.say("Not English, Spanish please"), "Claro, seguimos en español. ¿Qué te gustaría pedir?");
+  assert.deepEqual(call.received[before], { type: "language", ttsLanguage: "es-MX", transcriptionLanguage: "es-MX" });
+  assert.match(await call.say("Quiero dos arroz"), /Agregué 2 de Arroz/);
+  assert.match(await call.say("En español, por favor"), /Con gusto/);
+  assert.equal(call.received.filter(({ type }) => type === "language").length, 2);
+});
+
+test("un pedido completo se puede hacer en inglés", async (t) => {
+  const server = await startTestServer(t);
+  const call = await CallClient.connect(server.port);
+  const replies: string[] = [];
+  const say = async (text: string) => {
+    const reply = await call.say(text);
+    replies.push(reply);
+    return reply;
+  };
+  await say("English, please");
+  assert.match(await say("Hello"), /^Happy to help/);
+  assert.match(await say("Do you have any arroz?"), /^I have Arroz blanco.* at 1\.30 dollars, 50 left/);
+  assert.match(await say("I want two harina de maíz and one café, please"), /^I added 2 of Harina de maíz.*1 of Café.*5\.70 dollars.*Would you also like to add/);
+  assert.match(await say("Yes"), /^I added 1 of/);
+  assert.match(await say("Give me a bicicleta"), /^Sorry/);
+  assert.match(await say("I'd like to add 3 cans of atún"), /^I added 3 of Atún/);
+  assert.equal(await say("No, that's all"), "What name should I put on the order?");
+  assert.equal(await say("John Smith"), "What is the delivery address?");
+  assert.match(await say("5 Bolívar Street"), /for John Smith at 5 Bolívar Street\. Do you confirm the order\?$/);
+  assert.match(await say("Yes, I confirm"), /^Done, your order BV-1001/);
+  assert.match(await say("What's the status of my order?"), /^Order BV-1001 is pending confirmation/);
+  assert.match(await say("Repeat my last order"), /^I loaded .*Anything else\?$/);
+  assert.doesNotMatch(replies.join(" "), /[¿¡]|dólares|Agregué|No encontré|Por confirmar/);
+});
+
+test("cambiar de idioma con una pregunta pendiente no guarda la petición como respuesta", async (t) => {
+  const server = await startTestServer(t);
+  const call = await CallClient.connect(server.port);
+  await call.say("Quiero dos arroz");
+  assert.match(await call.say("Es todo"), /nombre/);
+  assert.equal(await call.say("In English, please"), "Sure, let's continue in English. What name should I put on the order?");
+  assert.equal(await call.say("John"), "What is the delivery address?");
+  assert.equal(await call.say("Mejor en español"), "Claro, seguimos en español. ¿Cuál es la dirección de entrega?");
+  assert.match(await call.say("Calle 5"), /para John en Calle 5\. ¿Confirmas el pedido\?/);
+  assert.equal(await call.say("English"), "Sure, let's continue in English. Do you confirm the order?");
+  assert.match(await call.say("Yes"), /BV-1001/);
+  const orders = (await (await fetch(`${server.url}/api/orders`)).json()) as { customerName: string }[];
+  assert.equal(orders[0]?.customerName, "John");
+});
+
+test("el idioma inicial sale de VOICE_LANGUAGE", async (t) => {
+  const server = await startTestServer(t, { VOICE_LANGUAGE: "en-GB" }, { model: new ScriptedModel(calls("transfer_to_human")) });
+  const call = await CallClient.connect(server.port);
+  assert.equal(await call.say("Hi"), "One moment, I'm transferring you.");
 });

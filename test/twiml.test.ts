@@ -34,3 +34,15 @@ test("la firma coincide con el ejemplo publicado por Twilio", () => {
   assert.ok(!isValidTwilioSignature("otro", signature, url, params));
   assert.ok(!isValidTwilioSignature("12345", undefined, url, params));
 });
+
+test("declara español e inglés para poder cambiar de idioma en la llamada", () => {
+  const spanish = '<Language code="es-MX" ttsProvider="Amazon" voice="Mia-Neural" transcriptionProvider="Deepgram"/>';
+  const english = '<Language code="en-US" ttsProvider="Amazon" voice="Joanna-Neural" transcriptionProvider="Deepgram"/>';
+  const languages = (language: string) => {
+    const xml = buildTwiml("wss://demo.example/ws", { ...voice, language });
+    return /<ConversationRelay [^>]*[^/]>(.*)<\/ConversationRelay><\/Connect><\/Response>$/.exec(xml)?.[1];
+  };
+  assert.equal(languages("es-MX"), `<Language code="es-MX"/>${english}`);
+  assert.equal(languages("en-US"), `${spanish}<Language code="en-US"/>`);
+  assert.equal(languages("es-ES"), spanish + english);
+});

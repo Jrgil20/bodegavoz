@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { toolDefinitions } from "../src/tools.ts";
+import { toLanguage, toolDefinitions } from "../src/tools.ts";
 import { createFixture, PHONE, run, runError } from "./helpers.ts";
 
 const DELIVERY = { customer_name: "María Pérez", delivery_address: "Calle 5, casa 12" };
@@ -8,7 +8,7 @@ const DELIVERY = { customer_name: "María Pérez", delivery_address: "Calle 5, c
 test("expone un esquema de objeto por herramienta", () => {
   assert.deepEqual(
     toolDefinitions.map(({ name }) => name),
-    ["search_products", "get_cart", "add_to_cart", "update_cart_item", "get_affinity_suggestions", "repeat_last_order", "confirm_order", "get_order_status"],
+    ["search_products", "get_cart", "add_to_cart", "update_cart_item", "get_affinity_suggestions", "repeat_last_order", "confirm_order", "get_order_status", "transfer_to_human", "set_language"],
   );
   for (const { parameters } of toolDefinitions) assert.equal(parameters.type, "object");
   const confirm = toolDefinitions.find(({ name }) => name === "confirm_order");
@@ -161,4 +161,40 @@ test("consulta el estado por número dictado, por teléfono local o por la llama
   }
   assert.match(await runError(tools, "get_order_status", { order_id: "9999" }), /No existe/);
   assert.match(await runError(tools, "get_order_status", { phone: "04249999999" }), /No hay pedidos/);
+});
+
+test("transfer_to_human devuelve el motivo, con uno por defecto, y limita su largo", async (t) => {
+  const definition = toolDefinitions.find(({ name }) => name === "transfer_to_human");
+  assert.equal(definition?.parameters.required, undefined);
+
+  const tools = createFixture(t).tools();
+  assert.equal((await run(tools, "transfer_to_human", { reason: "  Reclamo por un pedido  " })).reason, "Reclamo por un pedido");
+  for (const args of [{}, { reason: " " }, { reason: null }]) {
+    assert.equal((await run(tools, "transfer_to_human", args)).reason, "El cliente pidió hablar con una persona.");
+  }
+  assert.match(await runError(tools, "transfer_to_human", { reason: "x".repeat(201) }), /Datos inválidos.*reason/);
+});
+
+test("set_language cambia el idioma activo, avisa y rechaza otros idiomas", async (t) => {
+  const definition = toolDefinitions.find(({ name }) => name === "set_language");
+  assert.deepEqual(definition?.parameters.required, ["language"]);
+  assert.deepEqual((definition?.parameters.properties as any).language.enum, ["es-MX", "en-US"]);
+
+  const changes: string[] = [];
+  const { tools: create } = createFixture(t);
+  const tools = create({ onLanguageChanged: (language) => changes.push(language) });
+  assert.equal(tools.language, "es-MX");
+  assert.equal(create({ language: "en-US" }).language, "en-US");
+
+  await run(tools, "set_language", { language: "en-US" });
+  assert.equal(tools.language, "en-US");
+  assert.match(await runError(tools, "set_language", { language: "fr-FR" }), /Idioma no disponible/);
+  assert.match(await runError(tools, "set_language"), /Idioma no disponible/);
+  assert.equal(tools.language, "en-US");
+  await run(tools, "set_language", { language: "es-MX" });
+  assert.deepEqual(changes, ["en-US", "es-MX"]);
+});
+
+test("deduce el idioma inicial del código configurado", () => {
+  assert.deepEqual(["es-MX", "es-ES", "en-US", "en-GB", "EN", "fr-FR"].map(toLanguage), ["es-MX", "es-MX", "en-US", "en-US", "en-US", "es-MX"]);
 });

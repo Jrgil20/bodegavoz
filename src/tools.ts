@@ -10,6 +10,16 @@ import { type Order, OrderError, type Store } from "./store.ts";
 z.config(z.locales.es());
 
 const MAX_SUGGESTIONS = 3;
+const DEFAULT_HANDOFF_REASON = "El cliente pidió hablar con una persona.";
+
+/** Languages the agent can speak; the TwiML must declare every one of them. */
+const LANGUAGES = ["es-MX", "en-US"] as const;
+export type Language = (typeof LANGUAGES)[number];
+
+/** Closest supported language for a configured code such as es-ES or en-GB. */
+export function toLanguage(code: string): Language {
+  return /^en\b/i.test(code) ? "en-US" : "es-MX";
+}
 
 const requiredText = (missing: string, max: number) =>
   z.string({ error: missing }).trim().min(1, missing).max(max);
@@ -40,6 +50,14 @@ const schemas = {
     order_id: z.string().optional().describe("Número de pedido, por ejemplo BV-1001"),
     phone: z.string().optional().describe("Teléfono del cliente; si se omite se usa el de la llamada"),
   }),
+  transfer_to_human: z.object({
+    reason: z.string().trim().max(200).optional().describe("Motivo breve en español, sin datos personales"),
+  }),
+  set_language: z.object({
+    language: z
+      .enum(LANGUAGES, { error: "Idioma no disponible; usa es-MX o en-US." })
+      .describe("es-MX para español, en-US para inglés"),
+  }),
 };
 
 type ToolName = keyof typeof schemas;
@@ -55,6 +73,9 @@ const descriptions: Record<ToolName, string> = {
   confirm_order:
     "Crea el pedido definitivo. Úsala solo después de repetir productos, total, nombre y dirección, y de que el cliente acepte de forma explícita.",
   get_order_status: "Consulta estado, total y fecha de un pedido por número o por teléfono.",
+  transfer_to_human:
+    "Transfiere la llamada a una persona y termina tu participación. Úsala cuando el cliente pida hablar con una persona.",
+  set_language: "Cambia el idioma de la voz y de la transcripción. Úsala antes de responder en el otro idioma.",
 };
 
 export const toolDefinitions: ToolDefinition[] = (Object.keys(schemas) as ToolName[]).map((name) => {
@@ -75,6 +96,9 @@ export interface OrderToolsOptions {
   sendSms: (to: string, order: Order) => Promise<SmsResult>;
   minOrderUsd?: number;
   onOrderCreated?: (order: Order, sms: SmsResult) => void;
+  /** Language the call starts in, es-MX by default. */
+  language?: Language;
+  onLanguageChanged?: (language: Language) => void;
 }
 
 /** Tools and cart of a single call. */
@@ -82,9 +106,16 @@ export class OrderTools {
   readonly #options: OrderToolsOptions;
   readonly #cart = new Map<string, number>();
   #confirmed: Order | undefined;
+  #language: Language;
 
   constructor(options: OrderToolsOptions) {
     this.#options = options;
+    this.#language = options.language ?? "es-MX";
+  }
+
+  /** Language the caller is being served in. */
+  get language(): Language {
+    return this.#language;
   }
 
   /** Runs a tool requested by the model. Every failure is returned, never thrown. */
@@ -120,6 +151,10 @@ export class OrderTools {
         return this.#confirm(schemas[name].parse(args));
       case "get_order_status":
         return this.#status(schemas[name].parse(args));
+      case "transfer_to_human":
+        return { reason: schemas[name].parse(args).reason || DEFAULT_HANDOFF_REASON };
+      case "set_language":
+        return this.#setLanguage(schemas[name].parse(args));
     }
   }
 
@@ -219,6 +254,12 @@ export class OrderTools {
     const order = lookup && store.getLastOrder(lookup);
     if (!order) throw new ToolError("No hay pedidos registrados con ese teléfono.");
     return statusView(order);
+  }
+
+  #setLanguage({ language }: Args<"set_language">) {
+    this.#language = language;
+    this.#options.onLanguageChanged?.(language);
+    return { language, message: language === "en-US" ? "Continúa en inglés." : "Continúa en español." };
   }
 
   #findProduct(id: string | undefined, name: string | undefined): Product {

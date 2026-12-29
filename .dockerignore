@@ -1,0 +1,11 @@
+# Allow only what the image needs, so secrets and local data never reach the build.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!src
+!public
+!scripts
+!data
+data/*
+!data/catalog.json
