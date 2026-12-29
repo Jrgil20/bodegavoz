@@ -1,0 +1,9 @@
+.local/
+node_modules/
+.env
+.env.*
+!.env.example
+data/orders.json
+data/customers.json
+*.log
+coverage/
