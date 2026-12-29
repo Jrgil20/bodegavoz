@@ -169,7 +169,7 @@ function normalizeKeepingCommas(text: string): string {
   return text.split(",").map(normalizeText).filter(Boolean).join(", ");
 }
 
-/** "dos harina pan y un cafe" -> [{ name: "harina pan", quantity: 2 }, { name: "cafe", quantity: 1 }] */
+/** "dos harina de maíz y un cafe" -> [{ name: "harina de maíz", quantity: 2 }, { name: "cafe", quantity: 1 }] */
 function parseItems(text: string): { name: string; quantity: number }[] {
   return text.split(/,| y /).flatMap((part) => {
     const words = part.trim().split(" ");

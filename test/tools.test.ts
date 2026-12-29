@@ -17,15 +17,15 @@ test("expone un esquema de objeto por herramienta", () => {
 
 test("el carrito suma, actualiza, elimina y calcula totales exactos", async (t) => {
   const tools = createFixture(t).tools();
-  await run(tools, "add_to_cart", { name: "harina pan", quantity: 2 });
+  await run(tools, "add_to_cart", { name: "harina de maíz", quantity: 2 });
   await run(tools, "add_to_cart", { product_id: "refresco-cola-2l", quantity: 1 });
   let cart = await run(tools, "add_to_cart", { product_id: "sardinas-lata-170g", quantity: 3 });
   assert.equal(cart.totalUsd, 7.8);
 
-  cart = await run(tools, "update_cart_item", { product_id: "harina-pan-1kg", quantity: 1 });
+  cart = await run(tools, "update_cart_item", { product_id: "harina-maiz-1kg", quantity: 1 });
   assert.equal(cart.totalUsd, 6.55);
   cart = await run(tools, "update_cart_item", { product_id: "refresco-cola-2l", quantity: 0 });
-  assert.deepEqual(cart.items.map((item: { productId: string }) => item.productId), ["harina-pan-1kg", "sardinas-lata-170g"]);
+  assert.deepEqual(cart.items.map((item: { productId: string }) => item.productId), ["harina-maiz-1kg", "sardinas-lata-170g"]);
   assert.deepEqual(await run(tools, "get_cart"), cart);
 });
 

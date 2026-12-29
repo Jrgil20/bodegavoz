@@ -8,9 +8,9 @@ const catalog = loadCatalog(CATALOG_FILE);
 const first = (query: string) => catalog.search(query)[0]?.id;
 
 test("busca por nombre y alias sin importar acentos, mayúsculas o plurales", () => {
-  assert.equal(first("harina"), "harina-pan-1kg");
+  assert.equal(first("harina"), "harina-maiz-1kg");
   assert.equal(first("PAPEL HIGIENICO"), "papel-higienico-4");
-  assert.equal(first("birras"), "cerveza-polar-six");
+  assert.equal(first("birras"), "cerveza-pilsen-six");
   assert.equal(first("pasta de dientes"), "pasta-dental-100ml");
   assert.equal(first("pañal"), "panales-m-24");
   assert.equal(first("café"), "cafe-molido-250g");
@@ -18,7 +18,7 @@ test("busca por nombre y alias sin importar acentos, mayúsculas o plurales", ()
 
 test("pan encuentra el pan canilla antes que la harina", () => {
   assert.equal(first("pan"), "pan-canilla");
-  assert.equal(first("harina pan"), "harina-pan-1kg");
+  assert.equal(first("harina de maíz"), "harina-maiz-1kg");
 });
 
 test("no devuelve nada para productos inexistentes o consultas vacías", () => {
@@ -32,7 +32,7 @@ test("respeta el límite de resultados", () => {
 
 test("resuelve solo coincidencias únicas", () => {
   assert.equal(catalog.resolve("azúcar").kind, "found");
-  assert.equal(catalog.resolve("polar").kind, "found");
+  assert.equal(catalog.resolve("pilsen").kind, "found");
   assert.equal(catalog.resolve("lata").kind, "ambiguous");
   assert.equal(catalog.resolve("bicicleta").kind, "none");
 });

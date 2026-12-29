@@ -88,9 +88,62 @@ test("un pedido por /ws aparece en la API, protege los datos del cliente y sobre
   assert.deepEqual(await (await fetch(`${restarted.url}/api/orders`)).json(), orders);
 });
 
-test("/ sirve la página provisional", async (t) => {
+test("/ sirve la página de demo completa y sin recursos externos", async (t) => {
   const server = await startTestServer(t);
   const response = await fetch(server.url);
+  assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type") ?? "", /html/);
-  assert.match(await response.text(), /BodegaVoz/);
+  const html = await response.text();
+  assert.match(html, /<html lang="es">/);
+  for (const heading of ["Cómo pedir", "Pedidos en vivo", "Catálogo", "Cómo funciona"]) {
+    assert.match(html, new RegExp(`<h2[^>]*>${heading}</h2>`));
+  }
+
+  const assets = [...html.matchAll(/(?:src|href)="(\/[^"]+)"/g)].map((match) => match[1]!);
+  assert.deepEqual(assets.toSorted(), ["/app.js", "/styles.css"]);
+  const sources = [html];
+  for (const asset of assets) {
+    const file = await fetch(server.url + asset);
+    assert.equal(file.status, 200, asset);
+    sources.push(await file.text());
+  }
+  for (const source of sources) {
+    assert.doesNotMatch(source, /https?:\/\/|(?:src|href)="\/\/|url\(["']?\/\//i);
+    // Callers dictate their names, so the page must never parse API data as HTML.
+    assert.doesNotMatch(source, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+  }
+});
+
+test("/api/meta tiene valores por defecto", async (t) => {
+  const server = await startTestServer(t);
+  assert.deepEqual(await (await fetch(`${server.url}/api/meta`)).json(), {
+    businessName: "BodegaVoz",
+    phoneNumber: null,
+    llmProvider: "mock",
+    smsMode: "simulated",
+  });
+});
+
+test("/api/meta muestra la configuración sin filtrar secretos", async (t) => {
+  const server = await startTestServer(t, {
+    BUSINESS_NAME: "Bodega La Esquina",
+    DEMO_PHONE_NUMBER: "+1 (555) 000-1111",
+    LLM_PROVIDER: "gemini",
+    LLM_API_KEY: "clave-secreta",
+    LLM_BASE_URL: "https://llm.secreto.example/",
+    PUBLIC_WSS_URL: WSS,
+    PUBLIC_BASE_URL: "https://demo.example",
+    TWILIO_ACCOUNT_SID: "AC-secreto",
+    TWILIO_AUTH_TOKEN: "token-secreto",
+    TWILIO_FROM_NUMBER: "+15559998888",
+  });
+  const body = await (await fetch(`${server.url}/api/meta`)).text();
+  // deepEqual also proves that no other field, secret or not, is exposed.
+  assert.deepEqual(JSON.parse(body), {
+    businessName: "Bodega La Esquina",
+    phoneNumber: "+1 (555) 000-1111",
+    llmProvider: "gemini",
+    smsMode: "real",
+  });
+  assert.doesNotMatch(body, /secret|example|5559998888/);
 });

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+  <meta name="description" content="Agente de voz en español que toma pedidos por teléfono para una bodega de barrio.">
+  <meta name="color-scheme" content="light dark">
+  <title>BodegaVoz: pide a la bodega por teléfono</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#contenido">Saltar al contenido</a>
+
+  <header class="top">
+    <div class="wrap top-row">
+      <p class="brand"><bdi id="business-name">BodegaVoz</bdi><span id="powered-by" hidden>atiende con BodegaVoz</span></p>
+      <nav aria-label="Secciones">
+        <a href="#pedidos">Pedidos</a>
+        <a href="#catalogo">Catálogo</a>
+        <a href="#funciona">Cómo funciona</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="contenido" tabindex="-1">
+    <div class="hero">
+      <div class="awning" aria-hidden="true"></div>
+      <div class="wrap hero-grid">
+        <div>
+          <h1>Pide a la bodega con una llamada</h1>
+          <p class="pitch">Un agente de voz te atiende en español, busca los productos, saca la cuenta y anota tu pedido.</p>
+          <p class="english" lang="en">A Spanish-speaking phone agent that takes orders for a neighbourhood shop.</p>
+        </div>
+
+        <section class="sign" aria-labelledby="pedir-titulo">
+          <h2 id="pedir-titulo">Cómo pedir</h2>
+          <p id="phone-line" class="phone-line">Buscando el número…</p>
+          <ol class="steps">
+            <li>Llama y espera el saludo.</li>
+            <li>Di lo que quieres: «dos paquetes de harina de maíz y un arroz».</li>
+            <li>Da tu nombre y tu dirección, y confirma.</li>
+            <li>Recibe el resumen por SMS. <span id="sms-note" hidden>En esta demo el envío se simula.</span></li>
+          </ol>
+        </section>
+      </div>
+    </div>
+
+    <section id="pedidos" class="wrap block" aria-labelledby="pedidos-titulo">
+      <div class="block-head">
+        <h2 id="pedidos-titulo">Pedidos en vivo</h2>
+        <p id="orders-updated" class="muted">Cargando pedidos…</p>
+      </div>
+      <p id="orders-error" class="notice" hidden></p>
+      <div id="orders-empty" class="empty" hidden>
+        <h3>Aún no hay pedidos</h3>
+        <p>Llama a la bodega y haz el primero. Aparecerá aquí en unos segundos, sin recargar la página.</p>
+        <p class="muted">¿Usas <code>npm run demo:call</code>? Esa llamada de prueba corre aparte, con sus propios datos temporales, y sus pedidos no salen en esta lista.</p>
+      </div>
+      <ul id="orders" class="tickets"></ul>
+      <p id="announcer" class="visually-hidden" role="status"></p>
+    </section>
+
+    <section id="catalogo" class="shelf" aria-labelledby="catalogo-titulo">
+      <div class="wrap block">
+        <div class="block-head">
+          <h2 id="catalogo-titulo">Catálogo</h2>
+          <p class="muted">Precios en dólares (USD)</p>
+        </div>
+        <div class="search" role="search">
+          <label for="search">Buscar un producto</label>
+          <input id="search" type="search" autocomplete="off" spellcheck="false" placeholder="Por ejemplo, caraotas">
+          <p id="catalog-count" class="muted" role="status"></p>
+        </div>
+        <p id="catalog-error" class="notice" hidden></p>
+        <p id="catalog-empty" class="empty" hidden></p>
+        <div id="catalog" class="price-list"></div>
+      </div>
+    </section>
+
+    <section id="funciona" class="wrap block" aria-labelledby="funciona-titulo">
+      <h2 id="funciona-titulo">Cómo funciona</h2>
+      <ol class="flow">
+        <li><h3>Twilio</h3><p>Recibe la llamada en el número de la bodega.</p></li>
+        <li><h3>Conversation Relay</h3><p>Pasa tu voz a texto y lee en voz alta cada respuesta.</p></li>
+        <li><h3>Agente</h3><p>Entiende lo que pides y decide el siguiente paso.</p></li>
+        <li><h3>Herramientas</h3><p>Buscan productos, revisan el stock y suman la cuenta.</p></li>
+        <li><h3>Pedido</h3><p>Se guarda al confirmar y aparece en esta página.</p></li>
+        <li><h3>SMS</h3><p>Lleva el resumen del pedido a tu teléfono.</p></li>
+      </ol>
+      <p id="mode" class="muted"></p>
+    </section>
+  </main>
+
+  <noscript><p class="wrap notice">Activa JavaScript para ver los pedidos, el catálogo y el número de teléfono.</p></noscript>
+
+  <footer>
+    <div class="wrap">
+      <p>BodegaVoz es una demo. Los teléfonos se muestran incompletos y las direcciones no se publican.</p>
+    </div>
+  </footer>
+</body>
+</html>

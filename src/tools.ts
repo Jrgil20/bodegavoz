@@ -16,7 +16,7 @@ const requiredText = (missing: string, max: number) =>
 
 const schemas = {
   search_products: z.object({
-    query: z.string().trim().min(1).max(100).describe("Nombre o apodo del producto, por ejemplo: harina pan"),
+    query: z.string().trim().min(1).max(100).describe("Nombre o apodo del producto, por ejemplo: harina de maíz"),
     limit: z.number().int().min(1).max(10).optional().describe("Máximo de resultados, 5 por defecto"),
   }),
   get_cart: z.object({}),

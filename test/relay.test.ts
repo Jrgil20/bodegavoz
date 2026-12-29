@@ -6,7 +6,7 @@ test("un pedido completo por voz se crea y cada respuesta cierra con last:true",
   const server = await startTestServer(t);
   const call = await CallClient.connect(server.port);
 
-  assert.match(await call.say("Quiero dos harina pan y un café"), /2 de Harina PAN.*1 de Café.*5\.70/);
+  assert.match(await call.say("Quiero dos harina de maíz y un café"), /2 de Harina de maíz.*1 de Café.*5\.70/);
   assert.match(await call.say("Eso es todo"), /nombre/);
   assert.match(await call.say("María Pérez"), /dirección/);
   assert.match(await call.say("Calle 5, casa 12"), /5\.70.*María Pérez en Calle 5, casa 12.*Confirmas/);

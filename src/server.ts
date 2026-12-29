@@ -15,12 +15,6 @@ import { buildTwiml, isValidTwilioSignature } from "./twiml.ts";
 
 const PUBLIC_DIR = fileURLToPath(new URL("../public", import.meta.url));
 
-const PLACEHOLDER_PAGE = `<!doctype html>
-<html lang="es">
-<head><meta charset="utf-8"><title>BodegaVoz</title></head>
-<body><h1>BodegaVoz</h1><p>El servidor está activo. Pedidos: <a href="/api/orders">/api/orders</a></p></body>
-</html>`;
-
 export interface AppDependencies {
   config: Config;
   catalog: Catalog;
@@ -55,6 +49,16 @@ export function createApp({ config, catalog, store, activeCalls, log }: AppDepen
     }
   });
 
+  // Public: only what the demo page shows. Never add keys, URLs or SIDs.
+  app.get("/api/meta", (_req, res) => {
+    res.json({
+      businessName: config.businessName,
+      phoneNumber: config.demoPhoneNumber ?? null,
+      llmProvider: config.llm.provider,
+      smsMode: config.smsCredentials ? "real" : "simulated",
+    });
+  });
+
   app.get("/api/orders", (_req, res) => {
     res.json(store.listOrders().map(publicOrder));
   });
@@ -64,9 +68,6 @@ export function createApp({ config, catalog, store, activeCalls, log }: AppDepen
   });
 
   app.use(express.static(PUBLIC_DIR));
-  app.get("/", (_req, res) => {
-    res.type("html").send(PLACEHOLDER_PAGE);
-  });
 
   const onError: ErrorRequestHandler = (error, _req, res, _next) => {
     log("error", { error: error instanceof Error ? error.message : String(error) });

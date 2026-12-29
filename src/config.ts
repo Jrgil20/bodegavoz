@@ -2,6 +2,12 @@ import { z } from "zod";
 
 const optionalText = z.string().trim().optional();
 
+/** Accepts how people write numbers, such as +1 (555) 000-1111. */
+function isPhoneLike(text: string): boolean {
+  const digits = text.replace(/\D/g, "").length;
+  return /^\(?\+?[\d\s().-]+$/.test(text) && digits >= 7 && digits <= 15;
+}
+
 const envSchema = z.object({
   PORT: z.coerce.number().int().min(0).max(65535).default(3000),
   // Validated when TwiML is built, so a missing URL never prevents local use.
@@ -23,6 +29,9 @@ const envSchema = z.object({
   TWILIO_ACCOUNT_SID: optionalText,
   TWILIO_AUTH_TOKEN: optionalText,
   TWILIO_FROM_NUMBER: optionalText,
+  BUSINESS_NAME: z.string().trim().default("BodegaVoz"),
+  // Display only: TWILIO_FROM_NUMBER is the one that sends SMS.
+  DEMO_PHONE_NUMBER: z.string().trim().refine(isPhoneLike, "debe ser un número de teléfono, como +1 (555) 000-1111").optional(),
   // Unset or 0 disables the minimum order (RF-016).
   MIN_ORDER_USD: z.coerce.number().min(0).default(0),
 });
@@ -60,6 +69,9 @@ export interface Config {
   /** Present only when every value needed to send SMS is set. */
   smsCredentials: TwilioCredentials | undefined;
   minOrderUsd: number;
+  businessName: string;
+  /** Number shown on the demo page, as written in .env. */
+  demoPhoneNumber: string | undefined;
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -95,5 +107,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
         ? { accountSid: TWILIO_ACCOUNT_SID, authToken: TWILIO_AUTH_TOKEN, fromNumber: TWILIO_FROM_NUMBER }
         : undefined,
     minOrderUsd: e.MIN_ORDER_USD,
+    businessName: e.BUSINESS_NAME,
+    demoPhoneNumber: e.DEMO_PHONE_NUMBER,
   };
 }

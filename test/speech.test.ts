@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sanitizeForSpeech, SpeechStream } from "../src/speech.ts";
 
-const MARKED = "## Tu pedido\n- **Harina PAN** 🌽\n2. Arroz `blanco`\nMira [el catálogo](https://x.example) 👍🏽 en la casa #12, quedan 3. Total 5.50";
-const CLEAN = "Tu pedido Harina PAN Arroz blanco Mira el catálogo en la casa #12, quedan 3. Total 5.50";
+const MARKED = "## Tu pedido\n- **Harina de maíz** 🌽\n2. Arroz `blanco`\nMira [el catálogo](https://x.example) 👍🏽 en la casa #12, quedan 3. Total 5.50";
+const CLEAN = "Tu pedido Harina de maíz Arroz blanco Mira el catálogo en la casa #12, quedan 3. Total 5.50";
 const collapse = (text: string) => text.replace(/\s+/g, " ").trim();
 
 test("quita markdown y emojis sin tocar números ni direcciones", () => {
