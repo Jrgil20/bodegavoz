@@ -1,0 +1,35 @@
+name: "Share a test"
+description: "You tried it and want to say how it went, good or bad."
+title: "[test] "
+body:
+  - type: markdown
+    attributes:
+      value: "This issue is public: remove API keys, Twilio credentials, phone numbers, addresses, emails, personal paths and client data."
+  - type: textarea
+    id: tested
+    attributes:
+      label: "What you tested"
+      description: "Feature or steps you followed."
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: "Result"
+      description: "Worked, partly worked or failed, and what you saw."
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: "Environment"
+      description: "Version or commit, system and device."
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: "What confused you or what you liked"
+      description: "Optional."
+    validations:
+      required: false
