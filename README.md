@@ -1,5 +1,10 @@
 # BodegaVoz
 
+<!-- contribute-badges:start -->
+[![GitHub stars](https://img.shields.io/github/stars/Jrgil20/bodegavoz?style=social)](https://github.com/Jrgil20/bodegavoz)
+[![Help test](https://img.shields.io/badge/help-test%20it-blue)](https://github.com/Jrgil20/bodegavoz/issues/new?template=test-report.yml)
+<!-- contribute-badges:end -->
+
 **A phone line that takes grocery orders in Spanish for a neighbourhood shop, and remembers who is calling.**
 
 Customers of a Venezuelan *bodega* order by phone. After hours nobody answers, and orders written on paper end up with wrong prices or items that are out of stock. With BodegaVoz the customer calls a normal number and speaks naturally. The agent looks up the real catalog, builds the cart, suggests one add-on, saves the order once the caller confirms and texts a summary. On the next call it greets the customer by name and offers to repeat the last order.
@@ -233,6 +238,17 @@ Next:
 ## Documentation
 
 The inception documents are in Spanish: [vision](docs/00-vision.md), [scope](docs/01-alcance.md), [functional requirements](docs/02-requisitos-funcionales.md), [non-functional requirements](docs/03-requisitos-no-funcionales.md), [features](docs/04-features.md) and [stack](docs/05-stack-sugerido.md). To deploy, see [docs/DEPLOY.md](docs/DEPLOY.md). Build reports: [F0](F0-REPORT.md), [F1](F1-REPORT.md) and [F2](F2-REPORT.md).
+
+<!-- contribute:start -->
+## Contributing
+
+- **Star it** if it is useful to you: it helps other people find it.
+- **[Try it and tell us how it went](https://github.com/Jrgil20/bodegavoz/issues/new?template=test-report.yml)**, even if everything worked.
+
+Using an AI agent? Tell it: "I want to contribute to Jrgil20/bodegavoz, follow its CONTRIBUTING.md".
+
+Rules in [CONTRIBUTING.md](CONTRIBUTING.md).
+<!-- contribute:end -->
 
 ## License
 
