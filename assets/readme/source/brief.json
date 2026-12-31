@@ -1,0 +1,67 @@
+{
+  "repo": "Jrgil20/bodegavoz",
+  "lang": "en",
+  "accent": "amber",
+  "motif": "senal",
+  "title": "BodegaVoz",
+  "tagline": {
+    "text": "A phone line that takes grocery orders in Spanish and remembers who is calling.",
+    "evidence": {
+      "file": "README.md",
+      "quote": "A phone line that takes grocery orders in Spanish for a neighbourhood shop, and remembers who is calling."
+    }
+  },
+  "badge": {
+    "text": "Built for the Twilio Voice AI Hackathon",
+    "evidence": {
+      "file": "README.md",
+      "quote": "Built for the [Twilio Voice AI Hackathon](https://twilio.devpost.com/), Track 1"
+    }
+  },
+  "scenes": [
+    "hero",
+    "flow"
+  ],
+  "flow": [
+    {
+      "title": "Call",
+      "detail": "No app and no account",
+      "evidence": {
+        "file": "README.md",
+        "quote": "Callers need no app and no account."
+      }
+    },
+    {
+      "title": "Catalog",
+      "detail": "The agent looks up real products",
+      "evidence": {
+        "file": "README.md",
+        "quote": "The agent looks up the real catalog"
+      }
+    },
+    {
+      "title": "Cart",
+      "detail": "Prices and stock come from tools",
+      "evidence": {
+        "file": "README.md",
+        "quote": "The model never sets prices or stock: tools read both from the catalog"
+      }
+    },
+    {
+      "title": "Confirm",
+      "detail": "The caller confirms, then it is saved",
+      "evidence": {
+        "file": "README.md",
+        "quote": "saves the order once the caller confirms"
+      }
+    },
+    {
+      "title": "Summary",
+      "detail": "Sent by text message",
+      "evidence": {
+        "file": "README.md",
+        "quote": "texts a summary"
+      }
+    }
+  ]
+}
