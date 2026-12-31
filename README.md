@@ -5,11 +5,6 @@
   <source media="(max-width: 600px)" srcset="./assets/readme/hero-mobile.svg" />
   <img src="./assets/readme/hero.svg" width="100%" alt="BodegaVoz: A phone line that takes grocery orders in Spanish and remembers who is calling." />
 </picture>
-
-<picture>
-  <source media="(max-width: 600px)" srcset="./assets/readme/flow-mobile.svg" />
-  <img src="./assets/readme/flow.svg" width="100%" alt="Call → Catalog → Cart → Confirm → Summary" />
-</picture>
 <!-- animated-readme:end -->
 
 <!-- contribute-badges:start -->
@@ -47,6 +42,13 @@ flowchart LR
 Twilio handles the audio. The app receives text, streams tokens back as the model produces them, and stops when the caller interrupts. The model never sets prices or stock: tools read both from the catalog, and the store checks stock again when it saves the order.
 
 ## Features
+
+<!-- animated-readme:start flow -->
+<picture>
+  <source media="(max-width: 600px)" srcset="./assets/readme/flow-mobile.svg" />
+  <img src="./assets/readme/flow.svg" width="100%" alt="Call → Catalog → Cart → Confirm → Summary" />
+</picture>
+<!-- animated-readme:end flow -->
 
 | Feature | Requirement | Priority |
 |---|---|---|
