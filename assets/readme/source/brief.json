@@ -22,6 +22,9 @@
     "hero",
     "flow"
   ],
+  "places": {
+    "flow": "Features"
+  },
   "flow": [
     {
       "title": "Call",
