@@ -1,5 +1,17 @@
 # BodegaVoz
 
+<!-- animated-readme:start -->
+<picture>
+  <source media="(max-width: 600px)" srcset="./assets/readme/hero-mobile.svg" />
+  <img src="./assets/readme/hero.svg" width="100%" alt="BodegaVoz: A phone line that takes grocery orders in Spanish and remembers who is calling." />
+</picture>
+
+<picture>
+  <source media="(max-width: 600px)" srcset="./assets/readme/flow-mobile.svg" />
+  <img src="./assets/readme/flow.svg" width="100%" alt="Call → Catalog → Cart → Confirm → Summary" />
+</picture>
+<!-- animated-readme:end -->
+
 <!-- contribute-badges:start -->
 [![GitHub stars](https://img.shields.io/github/stars/Jrgil20/bodegavoz?style=social)](https://github.com/Jrgil20/bodegavoz)
 [![Help test](https://img.shields.io/badge/help-test%20it-blue)](https://github.com/Jrgil20/bodegavoz/issues/new?template=test-report.yml)
